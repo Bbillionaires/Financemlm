@@ -1,5 +1,5 @@
 "use client";
-import { createContext, startTransition, useActionState, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, startTransition, useActionState, useContext, useEffect, useId, useRef, useState, useTransition, type ReactNode } from "react";
 import type { ActionState, FormAction } from "@/lib/action-state";
 
 const State = createContext<{ state: ActionState | null; pending: boolean }>({ state: null, pending: false });
@@ -20,13 +20,17 @@ type FormProps = { action: FormAction; children?: ReactNode; submit?: string; hi
 
 /** Submits through a transition so that typed answers survive a failed attempt. Still works before JavaScript loads. */
 export function Form({ action, children, submit, hidden, confirm, tone = "primary", small, className = "grid gap-4", keep, label, onDone }: FormProps) {
-  const [state, dispatch, pending] = useActionState(action, null);
+  // The first state is used only when the form is sent before JavaScript has loaded.
+  const [early, dispatch] = useActionState(action, null);
+  const [latest, setLatest] = useState<ActionState | null>(null);
+  const [pending, start] = useTransition();
+  const state = latest ?? early;
   const ref = useRef<HTMLFormElement>(null);
   const seen = useRef(0);
   useEffect(() => {
     if (!state || state.at === seen.current) return;
     seen.current = state.at;
-    if (state.ok) { toast(state.ok); if (!keep) ref.current?.reset(); }
+    if (state.ok && !keep) ref.current?.reset();
     if (state.fields) ref.current?.querySelector<HTMLElement>(`[name="${CSS.escape(Object.keys(state.fields)[0]!)}"]`)?.focus();
     onDone?.(state);
   }, [state, keep, onDone]);
@@ -36,7 +40,12 @@ export function Form({ action, children, submit, hidden, confirm, tone = "primar
         e.preventDefault();
         if (pending || (confirm && !window.confirm(confirm))) return;
         const data = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
-        startTransition(() => dispatch(data));
+        start(async () => {
+          const result = await action(state, data);
+          // Announced here because a successful action often removes its own form from the page.
+          if (result?.ok) toast(result.ok);
+          startTransition(() => setLatest(result));
+        });
       }}>
       {Object.entries(hidden ?? {}).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
       <State value={{ state, pending }}>

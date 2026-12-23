@@ -1,0 +1,51 @@
+import { expect, test } from "@playwright/test";
+const as = (who: string) => ({ storageState: `.data/e2e-auth/${who}.json` });
+const uuid = "00000000-0000-4000-8000-000000000000";
+
+test("signed-out visitors reach no portal, file or export", async ({ page, request }) => {
+  for (const p of ["/client", "/member", "/admin", "/admin/payouts", "/account"]) { await page.goto(p); await expect(page, p).toHaveURL(/\/login/); }
+  for (const p of [`/api/documents/${uuid}`, `/api/submissions/${uuid}`, "/api/exports/report?kind=pipeline", "/api/exports/statement", "/api/exports/my-data"]) expect((await request.get(p, { maxRedirects: 0 })).status(), p).toBeGreaterThanOrEqual(400);
+  for (const p of ["/api/storage/forged", `/api/storage/${"a".repeat(200)}`]) expect((await request.get(p)).status(), p).toBeGreaterThanOrEqual(400);
+});
+test("forged webhooks and direct sign-up calls are refused", async ({ request }) => {
+  for (const p of ["/api/webhooks/square", "/api/webhooks/paypal", "/api/webhooks/ses", "/api/webhooks/partners/SANDBOX", "/api/webhooks/partners/DAC"]) expect((await request.post(p, { data: { type: "payment.updated" } })).status(), p).toBeGreaterThanOrEqual(400);
+  for (const p of ["/api/auth/sign-up/email", "/api/auth/sign-in/email", "/api/auth/get-session"]) expect([404, 405], p).toContain((await request.post(p, { data: {} })).status());
+});
+test("security headers are set and no secret or .env file is served", async ({ request }) => {
+  const r = await request.get("/"), h = r.headers();
+  expect(h["content-security-policy"]).toMatch(/script-src [^;]*'nonce-/);
+  expect(h["content-security-policy"]).not.toMatch(/script-src [^;]*'unsafe-(inline|eval)'/);
+  expect(h).toMatchObject({ "x-frame-options": "DENY", "x-content-type-options": "nosniff" });
+  expect(h["x-powered-by"]).toBeUndefined();
+  for (const p of ["/.env", "/package.json", "/server.js", "/..%2f.env"]) expect((await request.get(p)).status(), p).toBeGreaterThanOrEqual(400);
+});
+test("sign-in never redirects to another site", async ({ page }) => {
+  for (const next of ["https://evil.example", "//evil.example", "/\\evil.example"]) {
+    await page.context().clearCookies();
+    await page.goto(`/login?next=${encodeURIComponent(next)}`);
+    await page.getByLabel("Email").fill("client@demo.test");
+    await page.getByLabel("Password").fill("Demo-Password-2026!");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/^http:\/\/localhost:3100\/client$/);
+  }
+});
+for (const [who, denied] of Object.entries({
+  client: ["/admin", "/member"], pro: ["/admin", "/admin/members"],
+  support: ["/admin/payouts", "/admin/audit", "/admin/settings", "/admin/compliance", "/admin/reconcile"],
+  finance: ["/admin/clients", "/admin/settings", "/admin/partners", "/admin/content"],
+  intake: ["/admin/commissions", "/admin/settings", "/admin/billing", "/admin/audit"],
+})) test.describe(who, () => {
+  test.use(as(who));
+  test(`${who} cannot open other roles' pages`, async ({ page }) => {
+    for (const p of denied) { const r = await page.goto(p); expect(r!.status() === 404 || !page.url().endsWith(p), `${who} opened ${p}`).toBe(true); }
+  });
+});
+test.describe("exports", () => {
+  test.use(as("admin"));
+  test("personal data needs the same site and a reason", async ({ request }) => {
+    const form = { kind: "applications", format: "csv", reason: "Regulator request 42" };
+    expect((await request.post("/api/exports/report", { form, headers: { origin: "https://evil.example" } })).status()).toBe(403);
+    expect((await request.post("/api/exports/report", { form: { ...form, reason: "" }, headers: { origin: "http://localhost:3100" } })).status()).toBe(400);
+    expect((await request.post("/api/exports/report", { form, headers: { origin: "http://localhost:3100" } })).status()).toBe(200);
+  });
+});

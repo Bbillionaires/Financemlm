@@ -101,6 +101,10 @@ export async function closeDataRequest(actor: Actor, id: string, outcome: "COMPL
       await tx.applicationMessage.deleteMany({ where: { application: { clientId: c.id } } });
       await tx.clientBusiness.updateMany({ where: { clientId: c.id }, data: { legalName: "Deleted", industry: null } });
       await tx.client.update({ where: { id: c.id }, data: { firstName: "Deleted", lastName: "Customer", email: gone, phone: null, city: null } });
+      await tx.emailMessage.deleteMany({ where: { toAddress: c.email } });
+      await tx.notification.deleteMany({ where: { userId: c.userId } });
+      await tx.supportMessage.updateMany({ where: { ticket: { openedBy: c.userId } }, data: { body: "Deleted" } });
+      await tx.supportTicket.updateMany({ where: { openedBy: c.userId }, data: { subject: "Deleted" } });
       await tx.session.deleteMany({ where: { userId: c.userId } });
       await tx.account.deleteMany({ where: { userId: c.userId } });
       await tx.user.update({ where: { id: c.userId }, data: { name: "Deleted customer", email: gone } });

@@ -38,7 +38,9 @@ export async function createDemoClient(o: { first: string; last: string; email: 
   const org = await db.organization.findUniqueOrThrow({ where: { slug: "operator" } });
   const client = await db.client.create({ data: { userId, organizationId: org.id, clientNumber: await nextNumber(db, "client"), firstName: o.first, lastName: o.last, email: o.email, state: "FL", city: "Tampa" } });
   if (o.memberId) await db.clientAttribution.create({ data: { clientId: client.id, memberId: o.memberId, source: "REFERRAL_LINK", capturedAt: new Date(), expiresAt: new Date(Date.now() + 365 * 86_400_000) } });
-  return { client, actor: (await loadActor(userId))! };
+  const actor = (await loadActor(userId))!;
+  for (const a of await db.agreement.findMany({ where: { status: "PUBLISHED", code: { in: ["TERMS", "PRIVACY"] } } })) await acceptAgreement(actor, a.id, null);
+  return { client, actor };
 }
 
 export async function createStaff(name: string, email: string, password: string, role: StaffRole) {
