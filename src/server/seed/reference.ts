@@ -30,6 +30,40 @@ const AGREEMENTS: [code: string, title: string, body: string][] = [
   ["COMPLIANCE_TRAINING", "Compliance training (draft)", "1. Describe the marketplace as a referral service, never as a lender.\n2. Never promise approval, rates or timing.\n3. Never ask for documents, Social Security numbers or bank logins. Customers upload in their own portal.\n4. Residential mortgage referrals earn no compensation.\n5. Only use approved marketing materials, and get permission before texting or calling.\n6. Never state or imply what someone will earn."],
 ];
 
+/** Lists the rates of "Combined plan" version 1. A plan with other rates needs a new version of this text. */
+const MEMBER_AGREEMENT_V2 = `DRAFT FOR LEGAL REVIEW. The rates below are used in the sandbox only. No commission is owed until this agreement is final and referral pay is approved for the product and state.
+
+1. Your role
+You refer customers to us. You are not a lender or a credit adviser. Do not quote loan rates or terms, collect documents, promise approval or make earnings claims.
+
+2. Your commission
+When a customer credited to you is funded, and the funding partner's fee has reached our bank, we pay you a share of that fee. It is a share of the fee we receive, not of the amount the customer borrows.
+
+3. Your rate
+Joining is free, and free members start at 10%.
+Your rate rises with the funding your customers received in the last 12 months: 35% at $250,000 and 50% at $1,000,000.
+A paid package also sets a rate: Basic 20%, Professional 35%, Agency 50%.
+If the two differ, you get the higher one. You never need to buy a package to join, refer customers or reach a higher rate.
+If your 12-month total falls below a level, or your package ends, your rate for later applications can go down.
+
+4. When the rate is set
+We set your rate when the customer submits the application. Later changes to your results, your package or our plan do not change it for that application.
+
+5. Members you introduced
+If you have a paid package and a member you introduced directly earns a commission, we also pay you a share of the same fee: Basic 0.25%, Professional 0.75%, Agency 1.5%. Free members do not receive this share. It covers one level only.
+We never pay for recruiting. Nothing is owed because someone joined or bought a package.
+
+6. Limits
+We keep at least 20% of each fee. If the commissions on a fee would go over that limit, we hold them and review the case.
+Residential mortgage referrals earn nothing. Neither do products or states that we have not approved for referral pay, or your own applications.
+
+7. Payment
+We pay by bank transfer after we verify your legal name and tax form, once your balance reaches the minimum payout, currently $50.
+If a partner takes back a fee, we take back the commission on it from your balance.
+
+8. No promise of income
+Many referrals are not funded. Estimates in your account are not promises. A package is a monthly charge that you can cancel at any time. Buying one does not mean that you will earn anything.`;
+
 const INTEGRATIONS: [code: string, name: string, category: string, capability: string, envKeys: string[], notes: string][] = [
   ["storage", "File storage", "Infrastructure", "Private object storage with signed links", ["STORAGE_PROVIDER", "S3_BUCKET", "S3_RESTRICTED_BUCKET"], "Local disk in development, AWS S3 when deployed."],
   ["scanner", "Malware scanning", "Infrastructure", "Scan every upload before release", ["SCANNER_PROVIDER", "CLAMAV_HOST"], "Fails closed: unscanned files stay quarantined."],
@@ -78,6 +112,11 @@ export async function seedReference() {
   for (const [code, title, body] of AGREEMENTS) {
     await db.agreement.upsert({ where: { code_version: { code, version: 1 } }, create: { code, version: 1, title, body, status: "PUBLISHED" }, update: {} });
   }
+  // Added once, and never over a version that staff wrote themselves.
+  if (!(await db.agreement.count({ where: { code: "MEMBER_AGREEMENT", version: { gt: 1 } } }))) await db.$transaction([
+    db.agreement.updateMany({ where: { code: "MEMBER_AGREEMENT", status: "PUBLISHED" }, data: { status: "RETIRED" } }),
+    db.agreement.create({ data: { code: "MEMBER_AGREEMENT", version: 2, title: "Member agreement (draft)", body: MEMBER_AGREEMENT_V2, status: "PUBLISHED" } }),
+  ]);
   for (const [code, name, category, capability, envKeys, notes] of INTEGRATIONS) {
     const enabled = ["storage", "scanner", "email"].includes(code);
     await db.integrationConfig.upsert({ where: { code }, create: { code, name, category, capability, envKeys, notes, enabled }, update: { name, category, capability, envKeys, notes } });

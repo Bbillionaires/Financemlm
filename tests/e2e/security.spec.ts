@@ -69,3 +69,16 @@ test("members see their own rate, and the combined plan calculates it", async ({
     await member.screenshot({ path: `${process.env.SHOTS}/rate.png` });
   }
 });
+
+test("the membership page and member agreement state the rates in use", async ({ page }) => {
+  await page.goto("/membership");
+  await expect(page.getByRole("row").filter({ hasText: "Starting rate, free" })).toContainText("10%");
+  await expect(page.getByRole("row").filter({ hasText: "$250,000 or more" })).toContainText("35%");
+  await expect(page.getByRole("row").filter({ hasText: "$1,000,000 or more" })).toContainText("50%");
+  const professional = page.getByRole("row").filter({ hasText: "Professional" }).filter({ hasText: "0.75%" });
+  await expect(professional).toContainText("35%");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/membership.png`, fullPage: true });
+  await page.getByRole("link", { name: "Read the full member agreement" }).click();
+  await expect(page.locator("main")).toContainText("free members start at 10%");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/agreement.png`, fullPage: true });
+});

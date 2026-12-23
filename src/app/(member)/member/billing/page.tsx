@@ -14,7 +14,7 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
   const back = one(q, "checkout");
   return (
     <>
-      <PageHead title="Software plan" lead="Optional tools for your referral work. A plan never changes whether you may join, and it does not promise income." />
+      <PageHead title="Software plan" lead="Optional tools for your referral work. A plan also sets a commission rate, and you get that rate or the one your results earn, whichever is higher. You never need a plan to join, and buying one does not promise income." />
       {back === "returned" && !current && <Note title="Waiting for confirmation">Your plan starts as soon as the payment company confirms the payment to us. That usually takes under a minute. Refresh this page to check.</Note>}
       {back === "canceled" && <Note>Checkout was canceled. Nothing was charged.</Note>}
       <Section title="Current plan">

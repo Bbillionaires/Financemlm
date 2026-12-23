@@ -3,7 +3,8 @@ import { db, serializable } from "@/lib/db";
 import { sum } from "@/lib/money";
 import { toCsv, toXlsx } from "@/lib/tabular";
 import type { Actor } from "@/server/actor";
-import { activateInSandbox, approveForProduction, createVersion, simulate } from "@/server/compensation/service";
+import { activateInSandbox, approveForProduction, createVersion, publicRates, simulate } from "@/server/compensation/service";
+import { currentAgreement } from "@/server/content";
 import { revokePolicy } from "@/server/compliance";
 import { accrue, approveCommissions, listCommissions, memberCommissions, memberRate, openDispute, recheckHold, resolveDispute, resolveException } from "@/server/finance/commissions";
 import { payableBalance, post } from "@/server/finance/journal";
@@ -242,6 +243,20 @@ describe("compensation plans", () => {
     const active = await db.compensationPlanVersion.findFirstOrThrow({ where: { status: "SANDBOX_ACTIVE" } });
     await expect(activateInSandbox(finance, active.id)).rejects.toEqual(code("CONFLICT"));
   });
+});
+
+it("keeps the member agreement and the public page in step with the plan in use", async () => {
+  const rates = (await publicRates())!, agreement = (await currentAgreement("MEMBER_AGREEMENT"))!;
+  expect(agreement.version).toBe(2);
+  const percent = (bps: number) => `${bps / 100}%`, dollars = (c: bigint) => `$${(c / 100n).toLocaleString("en-US")}`;
+  expect(agreement.body).toContain(`free members start at ${percent(rates.startBps)}`);
+  expect(rates.levels).toHaveLength(2);
+  for (const l of rates.levels) expect(agreement.body).toContain(`${percent(l.rateBps)} at ${dollars(l.volumeCents)}`);
+  for (const [name, plan] of [["Basic", "BASIC"], ["Professional", "PROFESSIONAL"], ["Agency", "AGENCY"]] as const) {
+    expect(agreement.body).toContain(`${name} ${percent(rates.direct(plan))}`);
+    expect(agreement.body).toContain(`${name} ${percent(rates.sponsor(plan))}`);
+  }
+  expect(agreement.body).toContain(`at least ${percent(rates.keepBps)} of each fee`);
 });
 
 describe("combined plan", () => {

@@ -12,6 +12,18 @@ export async function listPlanVersions(actor: Actor) {
   return db.compensationPlanVersion.findMany({ include: { plan: true, rules: { orderBy: [{ kind: "asc" }, { level: "asc" }, { rateBps: "asc" }] } }, orderBy: [{ plan: { code: "asc" } }, { version: "asc" }] });
 }
 
+/** The rates of the plan in use, for the public membership page. Null unless members can earn by results and by package. */
+export async function publicRates() {
+  const v = await db.compensationPlanVersion.findFirst({ where: { status: { in: ["SANDBOX_ACTIVE", "APPROVED"] } }, orderBy: { createdAt: "desc" }, include: { rules: true } });
+  if (v?.tierSource !== "COMBINED") return null;
+  const rate = (kind: string, tier: string, level: number) => v.rules.find((r) => r.kind === kind && r.tier === tier && r.level === level && !r.productId)?.rateBps ?? 0;
+  return {
+    approved: v.status === "APPROVED", keepBps: v.minRetentionBps, startBps: rate("DIRECT", "FREE", 0),
+    levels: thresholdsOf(v).slice(1).map((l) => ({ volumeCents: BigInt(l.volumeCents), rateBps: rate("DIRECT", l.rank, 0) })),
+    direct: (code: string) => rate("DIRECT", code, 0), sponsor: (code: string) => rate("OVERRIDE", code, 1),
+  };
+}
+
 /** Writes nothing. Results are illustrations, not offers or approvals. */
 export async function simulate(actor: Actor, input: { planVersionId: string; productCode: string; principalCents: bigint; collectedCents: bigint; tiers: string[]; recruits: number }) {
   requirePermission(actor, "finance.read");
