@@ -7,8 +7,8 @@
   },
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && next build",
-    "start": "next start",
+    "build": "prisma generate && next build && node scripts/standalone.mjs",
+    "start": "node .next/standalone/server.js",
     "worker": "tsx --conditions=react-server src/worker.ts",
     "postinstall": "prisma generate",
     "lint": "eslint .",

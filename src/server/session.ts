@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { notFound as missing, redirect } from "next/navigation";
 import { env } from "@/lib/env";
 import { hashIp } from "@/lib/crypto";
+import { trustedIp } from "@/lib/ip";
 import { auth } from "./auth";
 import { can, isStaff, loadActor, type Actor, type Permission } from "./actor";
 import { AppError, forbidden } from "@/lib/errors";
@@ -15,10 +16,7 @@ export const getActor = cache(async (): Promise<Actor | null> => {
   return s ? loadActor(s.user.id) : null;
 });
 
-export async function clientIp(): Promise<string> {
-  const h = await headers();
-  return h.get("cf-connecting-ip") ?? h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
-}
+export const clientIp = async () => trustedIp(await headers());
 export const clientIpHash = async () => hashIp(await clientIp());
 
 const staffNeedsMfa = async () => env().REQUIRE_STAFF_MFA && !(await getSession())?.user.twoFactorEnabled;

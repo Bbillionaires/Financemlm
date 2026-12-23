@@ -10,6 +10,7 @@ const schema = z
     APP_URL: z.string().url(),
     APP_ENV: z.enum(["development", "test", "staging", "production"]),
     APP_MODE: z.enum(["sandbox", "live"]).default("sandbox"),
+    CLIENT_IP_HEADER: opt,
     BETTER_AUTH_SECRET: z.string().min(32),
     SIGNING_SECRET: z.string().min(32),
     REQUIRE_STAFF_MFA: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),

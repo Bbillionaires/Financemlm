@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { env, isDevLike } from "@/lib/env";
+import { trustedIp } from "@/lib/ip";
 import { REF_COOKIE, sealReferral } from "@/server/attribution";
 import { getStorefront } from "@/server/members";
 
@@ -20,6 +21,7 @@ export async function proxy(req: NextRequest) {
   const headers = new Headers(req.headers);
   headers.set("content-security-policy", csp);
   headers.set("x-nonce", nonce);
+  headers.set("x-client-ip", trustedIp(req.headers));
   const res = NextResponse.next({ request: { headers } });
   res.headers.set("content-security-policy", csp);
 

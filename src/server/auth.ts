@@ -25,8 +25,8 @@ function build() {
     advanced: {
       database: { generateId: () => randomUUID() },
       useSecureCookies: e.APP_URL.startsWith("https://"),
-      // Cloudflare sets this header; Railway's own edge appends x-forwarded-for.
-      ipAddress: { ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"] },
+      // Set by our own proxy and route handler, replacing anything the visitor sent.
+      ipAddress: { ipAddressHeaders: ["x-client-ip"] },
     },
     // Registration goes through our own action, which adds Turnstile, consent and attribution.
     disabledPaths: ["/sign-up/email"],
