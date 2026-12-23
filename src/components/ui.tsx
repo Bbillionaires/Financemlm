@@ -73,19 +73,19 @@ export function Pager({ page, total, path, query = {} }: { page: number; total: 
   );
 }
 type Filter = { name: string; label: string; type?: "text" | "date" | "search"; options?: { value: string; label: string }[] };
-export function Filters({ fields, query, children }: { fields: Filter[]; query: Query; children?: ReactNode }) {
+export function Filters({ fields, query, children, submit = "Apply", empty = "Any" }: { fields: Filter[]; query: Query; children?: ReactNode; submit?: string; empty?: string }) {
   return (
     <form method="get" role="search" className="mb-6 flex flex-wrap items-end gap-3 rounded-md bg-wash p-3">
       {fields.map((f) => {
         const value = typeof query[f.name] === "string" ? (query[f.name] as string) : "";
         return (
-          <label key={f.name} className="grid min-w-36 flex-1 gap-1 text-sm font-semibold sm:max-w-56">{f.label}
-            {f.options ? <select name={f.name} defaultValue={value} className="input font-normal"><option value="">Any</option>{f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+          <label key={f.name} className="grid min-w-36 flex-1 grid-cols-[minmax(0,1fr)] gap-1 text-sm font-semibold sm:max-w-56">{f.label}
+            {f.options ? <select name={f.name} defaultValue={value} className="input font-normal"><option value="">{empty}</option>{f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
               : <input type={f.type ?? "text"} name={f.name} defaultValue={value} className="input font-normal" />}
           </label>
         );
       })}
-      <button className="btn btn-quiet">Apply</button>{children}
+      <button className="btn btn-quiet">{submit}</button>{children}
     </form>
   );
 }

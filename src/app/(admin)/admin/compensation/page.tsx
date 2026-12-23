@@ -28,7 +28,7 @@ export default async function Compensation({ searchParams }: { searchParams: Pro
     <>
       <PageHead title="Rules and simulator" lead="Every plan here is provisional until counsel approves the exact version. The simulator writes nothing." />
       <Section title="Simulator">
-        <Filters query={q} fields={[{ name: "plan", label: "Plan version", options: versions.map((v) => ({ value: v.id, label: `${v.plan.name} v${v.version}` })) }, { name: "product", label: "Product", options: products }, { name: "principal", label: "Funded amount" }, { name: "fee", label: "Fee collected" }, { name: "t0", label: "Direct member's tier", options: tiers }, { name: "t1", label: "Sponsor's tier", options: tiers }, { name: "t2", label: "Second sponsor's tier", options: tiers }, { name: "recruits", label: "Paying recruits (scenario)" }]} />
+        <Filters query={q} submit="Calculate" empty="Choose…" fields={[{ name: "plan", label: "Plan version", options: versions.map((v) => ({ value: v.id, label: `${v.plan.name} v${v.version}` })) }, { name: "product", label: "Product", options: products }, { name: "principal", label: "Funded amount" }, { name: "fee", label: "Fee collected" }, { name: "t0", label: "Direct member's tier", options: tiers }, { name: "t1", label: "Sponsor's tier", options: tiers }, { name: "t2", label: "Second sponsor's tier", options: tiers }, { name: "recruits", label: "Paying recruits (scenario)" }]} />
         {problem && <Note tone="warn">{problem}</Note>}
         {sim && t && <>
           {!sim.result.ok && <Note tone="bad" title="Blocked">{sim.result.message}</Note>}

@@ -1,3 +1,70 @@
 # Implementation checklist
-Status: [x] done and tested · [~] partial · [ ] not started
 
+[x] built and tested here · [~] partly done, or never tested against the real service · [ ] not started
+
+## Phases
+
+**1. Foundation**
+- [x] Next.js app, 74-table schema, migrations, demo data, placeholder brand
+- [x] Sign-in with confirmed email, two-step sign-in, password reset, rate limits
+- [x] Separate roles for finance, intake, compliance, support and superadmin
+
+**2. Members and customers**
+- [x] A page and QR code for each member; signed referral credit that survives submission
+- [x] Sponsor line without loops, two-person sponsor changes, team page
+- [x] Customer portal, 18 funding types, forms and checklists built from versioned data
+- [x] Representatives, consent history, data export and deletion
+- [ ] Member photo, custom domains, white label
+
+**3. Documents**
+- [x] Several files at once, versions, reuse across applications, requests, reminders, review
+- [x] Files checked by content, locked until scanned, opened only through checked and logged links
+- [~] AWS S3, ClamAV and SES: written, tested only with stand-ins
+- [ ] Text extraction, multipart upload, watermark
+
+**4. Partner routing**
+- [x] Consent for each partner, fixed document package, duplicate and lender-overlap checks
+- [x] By-hand workflow for David Allen Capital; mock API partner; retries and idempotency
+- [ ] Real partner APIs (none is authorized)
+
+**5. Finance**
+- [x] Versioned plans, simulator, balanced append-only journal, blocked-margin queue
+- [x] CSV and Excel statement import, clearing, reversal, disputes, member statements
+- [x] Two-person payouts, CSV for the bank, bank confirmation
+- [ ] Automatic bank payouts and tax-form collection
+
+**6. Memberships**
+- [x] Demo checkout, plan changes, cancellation, refunds, failed payments, chargebacks
+- [~] Square and PayPal: written, tested only with stand-ins, never with a sandbox account
+
+**7. Administration**
+- [x] All administrator pages, filters, exports without personal details, audit log
+- [x] State approvals, launch gates, integration health
+- [x] Security tests, CI file, container image, deployment guide, restore script
+- [~] CI has not run on GitHub yet
+- [ ] Staging deployment, error tracking, outside security test, screen-reader test
+
+## Acceptance criteria
+
+| Criterion | Proof |
+|---|---|
+| Two members, separate pages, no access to each other's customers | `members-crm.test.ts`, `journey.spec.ts` |
+| Referral credit survives submission | `members-crm.test.ts`, `journey.spec.ts` |
+| Six PDFs, a seventh on request, reused on a second application without copies | `documents.test.ts` |
+| Unauthorized links refused | `documents.test.ts`, `security.spec.ts` |
+| Quarantined files cannot be opened | `documents.test.ts` |
+| By-hand submission stores the outside reference, hidden from members | `routing.test.ts`, `journey.spec.ts` |
+| Two destinations stay separate | `routing.test.ts` |
+| Statement import removes duplicates | `finance.test.ts` |
+| Sample math matches section 5 | `engine.test.ts` |
+| Low margin and mortgage payouts blocked | `engine.test.ts`, `finance.test.ts` |
+| Replayed webhooks never repeat a journal entry | `billing.test.ts` |
+| Paid status needs confirmation from the server | `billing.test.ts`, `account.spec.ts` |
+| Cancellation stops renewal and keeps earned pay | `billing.test.ts`, `finance.test.ts` |
+| Disabled partners never receive anything | `routing.test.ts` |
+| No real charges or payouts in tests | Sandbox mode refuses production processors: `forms-env-crypto.test.ts` |
+| Secrets come from the environment, with separate staging data | `env.ts` checks at start. **Staging itself does not exist yet** |
+
+## Launch gates
+
+All eight are open: legal entity and brand, state and product permissions, lawful compensation, partner permissions, processor acceptance, contracts and notices, security test and restore, payout and accounting controls. **This is not ready for launch.**

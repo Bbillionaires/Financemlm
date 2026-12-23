@@ -26,7 +26,8 @@ async function jobs() {
   }
 }
 async function main() {
-  env();
+  // The message names the settings that are wrong and never their values.
+  try { env(); } catch (e) { console.error((e as Error).message); process.exit(1); }
   log("started", { mode: env().APP_MODE });
   for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, () => { log("stopping"); stopping = true; wake(); });
   await Promise.all([jobs(), every("subscriptions", 15 * 60_000, () => reconcileSubscriptions()), every("retention", 60 * 60_000, () => runRetention())]);

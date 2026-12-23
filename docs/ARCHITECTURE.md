@@ -51,7 +51,7 @@ sequenceDiagram
 | `src/server` | Services. Each exported function takes an `Actor` and authorizes it |
 | `src/server/compensation/engine.ts` | Pure commission math, integer cents and basis points, no I/O |
 | `src/app` | Public, `/client`, `/member`, `/admin` portals; webhooks, uploads, exports |
-| `src/worker.ts` | Outbox runner: scans, email, reminders, expiry |
+| `src/worker.ts` | Email, scans, reminders and retries; subscription checks; retention |
 
 ## Safety properties and where they are enforced
 
