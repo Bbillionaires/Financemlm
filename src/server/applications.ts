@@ -198,7 +198,10 @@ const detailInclude = {
 export async function getApplication(actor: Actor, id: string) {
   const app = await db.application.findUnique({ where: { id }, include: detailInclude });
   if (!app || !(canActForClient(actor, app.clientId) || can(actor, "clients.read"))) throw notFound("Application");
-  return { ...app, checklist: await checklist(db, id) };
+  // Staff see only the documents their role covers. Support sees none.
+  const own = canActForClient(actor, app.clientId);
+  const visible = (d: { sensitivity: string }) => own || can(actor, d.sensitivity === "RESTRICTED" ? "documents.readRestricted" : "documents.read");
+  return { ...app, documents: app.documents.filter((d) => visible(d.document)), checklist: await checklist(db, id) };
 }
 
 export async function listClientApplications(actor: Actor, clientId: string) {
