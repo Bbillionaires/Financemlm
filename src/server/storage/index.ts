@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutBucketCorsCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomToken, sealToken } from "@/lib/crypto";
 import { env } from "@/lib/env";
@@ -53,7 +53,16 @@ class LocalStorage implements Storage {
 }
 
 export class S3Storage implements Storage {
-  private client = new S3Client({ region: env().S3_REGION, endpoint: env().S3_ENDPOINT, forcePathStyle: Boolean(env().S3_ENDPOINT) });
+  private standard = this.connect();
+  // Stores that give each bucket its own key keep restricted files behind a separate credential.
+  private restricted = env().S3_RESTRICTED_ACCESS_KEY_ID
+    ? this.connect({ accessKeyId: env().S3_RESTRICTED_ACCESS_KEY_ID!, secretAccessKey: env().S3_RESTRICTED_SECRET_ACCESS_KEY! })
+    : this.standard;
+  private connect(credentials?: { accessKeyId: string; secretAccessKey: string }) {
+    // Checksums only when required: the browser cannot add the SDK's default one, and some compatible stores refuse it.
+    return new S3Client({ region: env().S3_REGION, endpoint: env().S3_ENDPOINT, forcePathStyle: env().S3_PATH_STYLE, requestChecksumCalculation: "WHEN_REQUIRED", responseChecksumValidation: "WHEN_REQUIRED", ...(credentials && { credentials }) });
+  }
+  private client(key: string) { return key.startsWith("restricted/") ? this.restricted : this.standard; }
   private at(key: string) { return { Bucket: checkKey(key).startsWith("restricted/") ? env().S3_RESTRICTED_BUCKET! : env().S3_BUCKET!, Key: key }; }
   private encryption() {
     const kms = env().S3_KMS_KEY_ID;
@@ -65,22 +74,28 @@ export class S3Storage implements Storage {
     if ("SSEKMSKeyId" in enc) headers["x-amz-server-side-encryption-aws-kms-key-id"] = enc.SSEKMSKeyId!;
     // Signing content-length and the encryption headers means S3 rejects any other size or an unencrypted write.
     const signed = new Set(["content-length", ...Object.keys(headers)]);
-    const url = await getSignedUrl(this.client, new PutObjectCommand({ ...this.at(key), ContentLength: size, ContentType: mime, ...enc }), { expiresIn: UPLOAD_TTL, signableHeaders: signed, unhoistableHeaders: signed });
+    const url = await getSignedUrl(this.client(key), new PutObjectCommand({ ...this.at(key), ContentLength: size, ContentType: mime, ...enc }), { expiresIn: UPLOAD_TTL, signableHeaders: signed, unhoistableHeaders: signed });
     return { url, method: "PUT", headers };
   }
   async downloadUrl(key: string, o: DownloadOptions) {
-    return getSignedUrl(this.client, new GetObjectCommand({ ...this.at(key), ResponseContentDisposition: disposition(o), ResponseContentType: o.mime, ResponseCacheControl: "private, no-store" }), { expiresIn: DOWNLOAD_TTL });
+    return getSignedUrl(this.client(key), new GetObjectCommand({ ...this.at(key), ResponseContentDisposition: disposition(o), ResponseContentType: o.mime, ResponseCacheControl: "private, no-store" }), { expiresIn: DOWNLOAD_TTL });
   }
   async size(key: string) {
     try {
-      return (await this.client.send(new HeadObjectCommand(this.at(key)))).ContentLength ?? null;
+      return (await this.client(key).send(new HeadObjectCommand(this.at(key)))).ContentLength ?? null;
     } catch (e) {
       if ((e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return null;
       throw e;
     }
   }
-  async read(key: string) { return Buffer.from(await (await this.client.send(new GetObjectCommand(this.at(key)))).Body!.transformToByteArray()); }
-  async remove(key: string) { await this.client.send(new DeleteObjectCommand(this.at(key))); }
+  async read(key: string) { return Buffer.from(await (await this.client(key).send(new GetObjectCommand(this.at(key)))).Body!.transformToByteArray()); }
+  async remove(key: string) { await this.client(key).send(new DeleteObjectCommand(this.at(key))); }
+  /** Lets browsers on this site, and no other, upload with a signed link. */
+  async allowUploadsFrom(origin: string) {
+    for (const [client, Bucket] of [[this.standard, env().S3_BUCKET!], [this.restricted, env().S3_RESTRICTED_BUCKET!]] as const) {
+      await client.send(new PutBucketCorsCommand({ Bucket, CORSConfiguration: { CORSRules: [{ AllowedOrigins: [origin], AllowedMethods: ["PUT"], AllowedHeaders: ["content-type", "x-amz-*"], MaxAgeSeconds: 3600 }] } }));
+    }
+  }
 }
 
 export const localStorage = () => {

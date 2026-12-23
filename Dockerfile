@@ -17,6 +17,7 @@ COPY --from=build --chown=node:node /app/.next/standalone ./.next/standalone
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/src ./src
 COPY --from=build --chown=node:node /app/prisma ./prisma
+COPY --from=build --chown=node:node /app/scripts ./scripts
 COPY --from=build --chown=node:node /app/package.json /app/prisma.config.ts /app/tsconfig.json ./
 USER node
 EXPOSE 3000

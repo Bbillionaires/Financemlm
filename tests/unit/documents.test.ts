@@ -65,6 +65,11 @@ describe("S3 links", () => {
     expect(down.host).toContain("restricted-bucket");
     expect(down.searchParams.get("X-Amz-Expires")).toBe("60");
     expect(down.searchParams.get("response-content-disposition")).toBe('attachment; filename="a___.pdf"');
+    Object.assign(env(), { S3_ENDPOINT: "https://store.test", S3_RESTRICTED_ACCESS_KEY_ID: "RESTRICTEDKEY", S3_RESTRICTED_SECRET_ACCESS_KEY: "other" });
+    const own = new S3Storage(), hidden = new URL((await own.uploadTicket(newStorageKey("RESTRICTED"), 1, "application/pdf")).url);
+    expect(hidden.host).toBe("restricted-bucket.store.test");
+    expect(hidden.searchParams.get("X-Amz-Credential")).toContain("RESTRICTEDKEY");
+    expect((await own.uploadTicket(newStorageKey("SENSITIVE"), 1, "application/pdf")).url).toContain("AKIAEXAMPLE");
     await expect(s.downloadUrl("../../etc/passwd", { fileName: "x", mime: "x", inline: false })).rejects.toThrow();
   });
 });

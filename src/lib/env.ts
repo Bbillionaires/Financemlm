@@ -21,6 +21,9 @@ const schema = z
     S3_REGION: z.string().default("us-east-1"),
     S3_KMS_KEY_ID: opt,
     S3_ENDPOINT: opt,
+    S3_PATH_STYLE: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+    S3_RESTRICTED_ACCESS_KEY_ID: opt,
+    S3_RESTRICTED_SECRET_ACCESS_KEY: opt,
     SCANNER_PROVIDER: z.enum(["clamav", "dev-signature"]).default("clamav"),
     CLAMAV_HOST: opt,
     CLAMAV_PORT: z.coerce.number().default(3310),
@@ -55,6 +58,7 @@ const schema = z
     if (e.STORAGE_PROVIDER === "s3") {
       need(e.S3_BUCKET, "S3_BUCKET", "required for S3 storage");
       need(e.S3_RESTRICTED_BUCKET, "S3_RESTRICTED_BUCKET", "restricted documents need their own bucket");
+      need(Boolean(e.S3_RESTRICTED_ACCESS_KEY_ID) === Boolean(e.S3_RESTRICTED_SECRET_ACCESS_KEY), "S3_RESTRICTED_ACCESS_KEY_ID", "set the restricted key and its secret together");
       need(e.S3_BUCKET !== e.S3_RESTRICTED_BUCKET, "S3_RESTRICTED_BUCKET", "must differ from S3_BUCKET");
     }
     if (e.APP_ENV === "production") {

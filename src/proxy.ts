@@ -7,7 +7,10 @@ import { getStorefront } from "@/server/members";
 const uploadHosts = () => {
   const e = env();
   if (e.STORAGE_PROVIDER !== "s3") return "";
-  if (e.S3_ENDPOINT) return new URL(e.S3_ENDPOINT).origin;
+  if (e.S3_ENDPOINT) {
+    const { protocol, host } = new URL(e.S3_ENDPOINT);
+    return e.S3_PATH_STYLE ? `${protocol}//${host}` : [e.S3_BUCKET, e.S3_RESTRICTED_BUCKET].map((b) => `${protocol}//${b}.${host}`).join(" ");
+  }
   return [e.S3_BUCKET, e.S3_RESTRICTED_BUCKET].map((b) => `https://${b}.s3.${e.S3_REGION}.amazonaws.com`).join(" ");
 };
 
@@ -24,6 +27,7 @@ export async function proxy(req: NextRequest) {
   headers.set("x-client-ip", trustedIp(req.headers));
   const res = NextResponse.next({ request: { headers } });
   res.headers.set("content-security-policy", csp);
+  if (env().APP_ENV !== "production") res.headers.set("x-robots-tag", "noindex, nofollow");
 
   // Last touch wins, but a mistyped or suspended member address never replaces a real referral.
   const slug = /^\/m\/([a-z0-9-]{3,40})$/.exec(req.nextUrl.pathname)?.[1];
