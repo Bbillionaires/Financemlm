@@ -1,0 +1,1319 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────── Identity & access (Better Auth tables first) ─────────────────────────
+
+model User {
+  id               String   @id @default(uuid()) @db.Uuid
+  name             String
+  email            String   @unique
+  emailVerified    Boolean  @default(false)
+  image            String?
+  twoFactorEnabled Boolean? @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  sessions        Session[]
+  accounts        Account[]
+  twoFactors      TwoFactor[]
+  roles           RoleAssignment[]
+  member          Member?
+  client          Client?
+  representatives ClientRepresentative[]
+  acceptances     AgreementAcceptance[]
+  notifications   Notification[]
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id @default(uuid()) @db.Uuid
+  accountId             String
+  providerId            String
+  userId                String    @db.Uuid
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id @default(uuid()) @db.Uuid
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+model TwoFactor {
+  id                      String    @id @default(uuid()) @db.Uuid
+  secret                  String
+  backupCodes             String
+  verified                Boolean?  @default(true)
+  failedVerificationCount Int?      @default(0)
+  lockedUntil             DateTime?
+  userId                  String    @db.Uuid
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Fixed-window counters used for our own endpoints and for Better Auth.
+model RateLimit {
+  id          String @id @default(uuid()) @db.Uuid
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+}
+
+enum StaffRole {
+  SUPERADMIN
+  FINANCE
+  INTAKE_REVIEWER
+  COMPLIANCE
+  SUPPORT
+}
+
+model RoleAssignment {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  role      StaffRole
+  grantedBy String?   @db.Uuid
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+/// Operator tenant. Brand and legal identity are data, not code.
+model Organization {
+  id            String   @id @default(uuid()) @db.Uuid
+  slug          String   @unique
+  brandName     String
+  legalEntity   String
+  tagline       String
+  supportEmail  String
+  supportPhone  String?
+  addressLine   String?
+  primaryColor  String   @default("#1f4d3f")
+  accentColor   String   @default("#b5562b")
+  isPlaceholder Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  members       Member[]
+  clients       Client[]
+}
+
+/// Versionless business settings (attribution window, payout minimum ...). Every change is audited.
+model BusinessRule {
+  key         String   @id
+  value       Json
+  description String
+  provisional Boolean  @default(true)
+  updatedAt   DateTime @updatedAt
+}
+
+// ───────────────────────── Members, sponsorship, plans ─────────────────────────
+
+enum MemberStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+model Member {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  userId         String       @unique @db.Uuid
+  memberNumber   String       @unique
+  publicSlug     String       @unique
+  displayName    String
+  contactEmail   String
+  contactPhone   String?
+  bio            String?
+  avatarKey      String?
+  entityType     String       @default("INDIVIDUAL")
+  businessName   String?
+  status         MemberStatus @default(PENDING)
+  /// Production-based rank; deliberately independent of any paid subscription.
+  productionRank String       @default("STARTER")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization    Organization           @relation(fields: [organizationId], references: [id])
+  user            User                   @relation(fields: [userId], references: [id])
+  sponsorEdges    SponsorEdge[]          @relation("memberEdges")
+  recruitEdges    SponsorEdge[]          @relation("sponsorEdges")
+  subscriptions   Subscription[]
+  attributions    ClientAttribution[]
+  applications    Application[]
+  commissions     CommissionEntry[]
+  payee           PayeeProfile?
+  payoutItems     PayoutItem[]
+  sponsorRequests SponsorChangeRequest[]
+  notes           MemberNote[]
+  disputes        Dispute[]
+}
+
+/// Time-bounded ancestry. Rows are closed (effectiveTo) and replaced, never rewritten.
+model SponsorEdge {
+  id            String    @id @default(uuid()) @db.Uuid
+  memberId      String    @db.Uuid
+  sponsorId     String    @db.Uuid
+  effectiveFrom DateTime  @default(now())
+  effectiveTo   DateTime?
+  reason        String
+  approvedBy    String?   @db.Uuid
+  createdAt     DateTime  @default(now())
+  member        Member    @relation("memberEdges", fields: [memberId], references: [id])
+  sponsor       Member    @relation("sponsorEdges", fields: [sponsorId], references: [id])
+
+  @@index([memberId, effectiveTo])
+  @@index([sponsorId, effectiveTo])
+}
+
+model SponsorChangeRequest {
+  id           String    @id @default(uuid()) @db.Uuid
+  memberId     String    @db.Uuid
+  newSponsorId String    @db.Uuid
+  reason       String
+  status       String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  requestedBy  String    @db.Uuid
+  decidedBy    String?   @db.Uuid
+  decidedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  member       Member    @relation(fields: [memberId], references: [id])
+}
+
+/// Entitlement-gated private CRM note on an application the member referred.
+model MemberNote {
+  id            String      @id @default(uuid()) @db.Uuid
+  memberId      String      @db.Uuid
+  applicationId String      @db.Uuid
+  body          String
+  followUpAt    DateTime?
+  createdAt     DateTime    @default(now())
+  member        Member      @relation(fields: [memberId], references: [id])
+  application   Application @relation(fields: [applicationId], references: [id])
+
+  @@index([memberId, applicationId])
+}
+
+enum PublishStatus {
+  DRAFT
+  PUBLISHED
+  RETIRED
+}
+
+model MembershipPlan {
+  id        String                  @id @default(uuid()) @db.Uuid
+  code      String                  @unique // FREE | BASIC | PROFESSIONAL | AGENCY
+  name      String
+  sortOrder Int
+  versions  MembershipPlanVersion[]
+}
+
+/// Software price and features only. Earning rates live in CompensationRule.
+model MembershipPlanVersion {
+  id            String            @id @default(uuid()) @db.Uuid
+  planId        String            @db.Uuid
+  version       Int
+  priceCents    BigInt
+  currency      String            @default("USD")
+  features      Json
+  status        PublishStatus     @default(DRAFT)
+  createdAt     DateTime          @default(now())
+  plan          MembershipPlan    @relation(fields: [planId], references: [id])
+  subscriptions Subscription[]
+  providerRefs  ProviderPlanRef[]
+
+  @@unique([planId, version])
+}
+
+// ───────────────────────── Billing ─────────────────────────
+
+enum BillingProvider {
+  DEMO
+  SQUARE
+  PAYPAL
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  PENDING
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELED
+  EXPIRED
+  REFUNDED
+  CHARGEBACK
+}
+
+model PaymentProviderAccount {
+  id            String          @id @default(uuid()) @db.Uuid
+  provider      BillingProvider
+  environment   String // demo | sandbox | production
+  legalEntity   String
+  merchantRef   String?
+  status        String          @default("ACTIVE") // ACTIVE | DISABLED | SUSPENDED
+  statusReason  String?
+  approvalRef   String? // written processor approval; required for production
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  subscriptions Subscription[]
+
+  @@unique([provider, environment])
+}
+
+model ProviderPlanRef {
+  id            String                @id @default(uuid()) @db.Uuid
+  planVersionId String                @db.Uuid
+  provider      BillingProvider
+  environment   String
+  externalId    String
+  planVersion   MembershipPlanVersion @relation(fields: [planVersionId], references: [id])
+
+  @@unique([planVersionId, provider, environment])
+}
+
+model Subscription {
+  id                String                 @id @default(uuid()) @db.Uuid
+  memberId          String                 @db.Uuid
+  planVersionId     String                 @db.Uuid
+  providerAccountId String                 @db.Uuid
+  provider          BillingProvider
+  status            SubscriptionStatus     @default(PENDING)
+  externalId        String?
+  checkoutRef       String?                @unique
+  consentText       String
+  consentAt         DateTime
+  currentPeriodEnd  DateTime?
+  cancelAtPeriodEnd Boolean                @default(false)
+  canceledAt        DateTime?
+  gracePeriodEndsAt DateTime?
+  /// Provider time of the newest status event applied; older events never overwrite status.
+  lastEventAt       DateTime?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  member            Member                 @relation(fields: [memberId], references: [id])
+  planVersion       MembershipPlanVersion  @relation(fields: [planVersionId], references: [id])
+  providerAccount   PaymentProviderAccount @relation(fields: [providerAccountId], references: [id])
+  transactions      BillingTransaction[]
+
+  @@unique([provider, externalId])
+  @@index([memberId, status])
+}
+
+model BillingTransaction {
+  id             String          @id @default(uuid()) @db.Uuid
+  subscriptionId String          @db.Uuid
+  provider       BillingProvider
+  externalId     String
+  kind           String // PAYMENT | REFUND | CHARGEBACK | FAILED
+  amountCents    BigInt
+  currency       String          @default("USD")
+  occurredAt     DateTime
+  createdAt      DateTime        @default(now())
+  subscription   Subscription    @relation(fields: [subscriptionId], references: [id])
+
+  @@unique([provider, externalId, kind])
+  @@index([subscriptionId])
+}
+
+model PaymentEvent {
+  id              String          @id @default(uuid()) @db.Uuid
+  provider        BillingProvider
+  externalEventId String
+  type            String
+  payloadHash     String
+  summary         Json
+  status          String          @default("RECEIVED") // RECEIVED | PROCESSED | IGNORED | FAILED
+  error           String?
+  occurredAt      DateTime
+  receivedAt      DateTime        @default(now())
+  processedAt     DateTime?
+
+  @@unique([provider, externalEventId])
+}
+
+// ───────────────────────── Customers ─────────────────────────
+
+model Client {
+  id                  String   @id @default(uuid()) @db.Uuid
+  organizationId      String   @db.Uuid
+  userId              String   @unique @db.Uuid
+  clientNumber        String   @unique
+  firstName           String
+  lastName            String
+  email               String
+  phone               String?
+  state               String?
+  city                String?
+  contactPreference   String   @default("EMAIL")
+  possibleDuplicateOf String?  @db.Uuid
+  legalHold           Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  organization     Organization           @relation(fields: [organizationId], references: [id])
+  user             User                   @relation(fields: [userId], references: [id])
+  businesses       ClientBusiness[]
+  representatives  ClientRepresentative[]
+  attributions     ClientAttribution[]
+  applications     Application[]
+  documents        ClientDocument[]
+  consents         Consent[]
+  documentRequests DocumentRequest[]
+  dataRequests     DataRequest[]
+
+  @@index([lastName])
+}
+
+model ClientBusiness {
+  id           String        @id @default(uuid()) @db.Uuid
+  clientId     String        @db.Uuid
+  legalName    String
+  entityType   String
+  state        String
+  industry     String?
+  startedOn    DateTime?     @db.Date
+  createdAt    DateTime      @default(now())
+  client       Client        @relation(fields: [clientId], references: [id])
+  applications Application[]
+
+  @@index([clientId])
+}
+
+model ClientRepresentative {
+  id        String    @id @default(uuid()) @db.Uuid
+  clientId  String    @db.Uuid
+  userId    String    @db.Uuid
+  scope     String    @default("VIEW") // VIEW | MANAGE
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+  client    Client    @relation(fields: [clientId], references: [id])
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@unique([clientId, userId])
+}
+
+/// memberId null records an explicit customer choice of "no member".
+model ClientAttribution {
+  id         String    @id @default(uuid()) @db.Uuid
+  clientId   String    @db.Uuid
+  memberId   String?   @db.Uuid
+  source     String // REFERRAL_LINK | CUSTOMER_CHOICE | NONE
+  capturedAt DateTime
+  expiresAt  DateTime?
+  endedAt    DateTime?
+  createdAt  DateTime  @default(now())
+  client     Client    @relation(fields: [clientId], references: [id])
+  member     Member?   @relation(fields: [memberId], references: [id])
+
+  @@index([clientId, endedAt])
+}
+
+model Consent {
+  id              String       @id @default(uuid()) @db.Uuid
+  clientId        String       @db.Uuid
+  applicationId   String?      @db.Uuid
+  partnerId       String?      @db.Uuid
+  purpose         String // APPLICATION_PROCESSING | PARTNER_SHARING | DOCUMENT_REUSE | MARKETING
+  text            String
+  textVersion     String
+  grantedByUserId String       @db.Uuid
+  grantedAt       DateTime     @default(now())
+  revokedAt       DateTime?
+  ipHash          String?
+  client          Client       @relation(fields: [clientId], references: [id])
+  application     Application? @relation(fields: [applicationId], references: [id])
+  partner         Partner?     @relation(fields: [partnerId], references: [id])
+
+  @@index([clientId, purpose])
+}
+
+model DataRequest {
+  id        String    @id @default(uuid()) @db.Uuid
+  clientId  String    @db.Uuid
+  kind      String // EXPORT | DELETION
+  status    String    @default("OPEN") // OPEN | COMPLETED | DENIED
+  notes     String?
+  handledBy String?   @db.Uuid
+  createdAt DateTime  @default(now())
+  closedAt  DateTime?
+  client    Client    @relation(fields: [clientId], references: [id])
+}
+
+// ───────────────────────── Product catalog & compliance ─────────────────────────
+
+enum ProductPurpose {
+  BUSINESS
+  CONSUMER
+}
+
+model Product {
+  id                  String               @id @default(uuid()) @db.Uuid
+  code                String               @unique
+  name                String
+  category            String
+  summary             String
+  purpose             ProductPurpose
+  residentialMortgage Boolean              @default(false)
+  /// Hard stop, checked before any compensation rule. False for residential mortgage products.
+  referralCompAllowed Boolean              @default(false)
+  sortOrder           Int                  @default(0)
+  versions            ProductVersion[]
+  policies            JurisdictionPolicy[]
+  partnerProducts     PartnerProduct[]
+  submissions         Submission[]
+}
+
+model FormSchema {
+  id         String           @id @default(uuid()) @db.Uuid
+  code       String
+  version    Int
+  definition Json
+  createdAt  DateTime         @default(now())
+  products   ProductVersion[]
+
+  @@unique([code, version])
+}
+
+model ProductVersion {
+  id             String                @id @default(uuid()) @db.Uuid
+  productId      String                @db.Uuid
+  version        Int
+  status         PublishStatus         @default(DRAFT)
+  formSchemaId   String                @db.Uuid
+  minAmountCents BigInt
+  maxAmountCents BigInt
+  disclosure     String
+  createdAt      DateTime              @default(now())
+  product        Product               @relation(fields: [productId], references: [id])
+  formSchema     FormSchema            @relation(fields: [formSchemaId], references: [id])
+  requirements   DocumentRequirement[]
+  applications   Application[]
+
+  @@unique([productId, version])
+}
+
+/// Default-deny matrix. No matching, in-date, unrevoked APPROVED row means "blocked".
+model JurisdictionPolicy {
+  id                String    @id @default(uuid()) @db.Uuid
+  jurisdiction      String // two-letter state
+  productId         String    @db.Uuid
+  activity          String // INTAKE | PARTNER_SUBMISSION | MEMBER_COMPENSATION
+  partnerId         String?   @db.Uuid
+  compPlanVersionId String?   @db.Uuid
+  requiredLicense   String?
+  mode              String // sandbox | live
+  decision          String    @default("PROPOSED") // PROPOSED | APPROVED | REJECTED
+  source            String
+  reviewer          String
+  conditions        String?
+  effectiveFrom     DateTime
+  effectiveTo       DateTime?
+  proposedBy        String?   @db.Uuid
+  decidedBy         String?   @db.Uuid
+  decidedAt         DateTime?
+  revokedAt         DateTime?
+  revokedReason     String?
+  createdAt         DateTime  @default(now())
+  product           Product   @relation(fields: [productId], references: [id])
+  partner           Partner?  @relation(fields: [partnerId], references: [id])
+
+  @@index([jurisdiction, productId, activity, mode])
+}
+
+model LaunchGate {
+  code        String    @id
+  title       String
+  description String
+  evidence    String?
+  signedBy    String?   @db.Uuid
+  signedName  String?
+  signedAt    DateTime?
+}
+
+// ───────────────────────── Applications ─────────────────────────
+
+enum ApplicationStatus {
+  DRAFT
+  SUBMITTED
+  IN_REVIEW
+  DOCUMENTS_REQUESTED
+  READY
+  ROUTED
+  APPROVED
+  DECLINED
+  WITHDRAWN
+  FUNDED
+}
+
+model Application {
+  id                  String            @id @default(uuid()) @db.Uuid
+  applicationNumber   String            @unique
+  clientId            String            @db.Uuid
+  businessId          String?           @db.Uuid
+  productVersionId    String            @db.Uuid
+  jurisdiction        String
+  amountCents         BigInt
+  answers             Json              @default("{}")
+  status              ApplicationStatus @default(DRAFT)
+  duplicateFlag       String?
+  /// Server-resolved attribution and frozen terms, written once at submission.
+  attributedMemberId  String?           @db.Uuid
+  attributionSnapshot Json?
+  submittedAt         DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  client           Client                   @relation(fields: [clientId], references: [id])
+  business         ClientBusiness?          @relation(fields: [businessId], references: [id])
+  productVersion   ProductVersion           @relation(fields: [productVersionId], references: [id])
+  attributedMember Member?                  @relation(fields: [attributedMemberId], references: [id])
+  events           ApplicationStatusEvent[]
+  documents        ApplicationDocument[]
+  requests         DocumentRequest[]
+  submissions      Submission[]
+  consents         Consent[]
+  messages         ApplicationMessage[]
+  memberNotes      MemberNote[]
+
+  @@index([clientId])
+  @@index([attributedMemberId, status])
+  @@index([status, submittedAt])
+}
+
+model ApplicationStatusEvent {
+  id            String             @id @default(uuid()) @db.Uuid
+  applicationId String             @db.Uuid
+  from          ApplicationStatus?
+  to            ApplicationStatus
+  note          String?
+  actorUserId   String?            @db.Uuid
+  createdAt     DateTime           @default(now())
+  application   Application        @relation(fields: [applicationId], references: [id])
+
+  @@index([applicationId])
+}
+
+model ApplicationMessage {
+  id            String      @id @default(uuid()) @db.Uuid
+  applicationId String      @db.Uuid
+  senderUserId  String      @db.Uuid
+  fromStaff     Boolean
+  body          String
+  createdAt     DateTime    @default(now())
+  application   Application @relation(fields: [applicationId], references: [id])
+
+  @@index([applicationId])
+}
+
+// ───────────────────────── Document vault ─────────────────────────
+
+enum Sensitivity {
+  STANDARD
+  SENSITIVE
+  RESTRICTED
+}
+
+enum DocumentState {
+  UPLOADING
+  QUARANTINED
+  RECEIVED
+  NEEDS_REVIEW
+  VERIFIED
+  REJECTED
+  EXPIRED
+  SUPERSEDED
+}
+
+model ClientDocument {
+  id          String                @id @default(uuid()) @db.Uuid
+  clientId    String                @db.Uuid
+  category    String
+  title       String
+  sensitivity Sensitivity
+  periodStart DateTime?             @db.Date
+  periodEnd   DateTime?             @db.Date
+  expiresOn   DateTime?             @db.Date
+  legalHold   Boolean               @default(false)
+  deletedAt   DateTime?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  client      Client                @relation(fields: [clientId], references: [id])
+  versions    DocumentVersion[]
+  links       ApplicationDocument[]
+
+  @@index([clientId, category])
+}
+
+model DocumentVersion {
+  id           String                       @id @default(uuid()) @db.Uuid
+  documentId   String                       @db.Uuid
+  version      Int
+  state        DocumentState                @default(UPLOADING)
+  storageKey   String                       @unique
+  originalName String
+  declaredMime String
+  detectedMime String?
+  sizeBytes    Int
+  sha256       String?
+  scanResult   String? // CLEAN | INFECTED | ERROR
+  scannedAt    DateTime?
+  scanner      String?
+  extraction   Json? // OCR output with source/confidence. Never treated as verification.
+  uploadedBy   String                       @db.Uuid
+  reviewedBy   String?                      @db.Uuid
+  reviewedAt   DateTime?
+  reviewNote   String?
+  purgedAt     DateTime?
+  createdAt    DateTime                     @default(now())
+  document     ClientDocument               @relation(fields: [documentId], references: [id])
+  snapshots    SubmissionDocumentSnapshot[]
+
+  @@unique([documentId, version])
+  @@index([state])
+}
+
+model DocumentRequirement {
+  id               String         @id @default(uuid()) @db.Uuid
+  productVersionId String         @db.Uuid
+  partnerId        String?        @db.Uuid
+  category         String
+  label            String
+  required         Boolean        @default(true)
+  minFiles         Int            @default(1)
+  condition        Json? // { field, equals }
+  sortOrder        Int            @default(0)
+  productVersion   ProductVersion @relation(fields: [productVersionId], references: [id])
+  partner          Partner?       @relation(fields: [partnerId], references: [id])
+
+  @@index([productVersionId])
+}
+
+model ApplicationDocument {
+  id            String               @id @default(uuid()) @db.Uuid
+  applicationId String               @db.Uuid
+  documentId    String               @db.Uuid
+  requestItemId String?              @db.Uuid
+  linkedBy      String               @db.Uuid
+  createdAt     DateTime             @default(now())
+  application   Application          @relation(fields: [applicationId], references: [id])
+  document      ClientDocument       @relation(fields: [documentId], references: [id])
+  requestItem   DocumentRequestItem? @relation(fields: [requestItemId], references: [id])
+
+  @@unique([applicationId, documentId])
+}
+
+model DocumentRequest {
+  id             String                @id @default(uuid()) @db.Uuid
+  clientId       String                @db.Uuid
+  applicationId  String?               @db.Uuid
+  requestedBy    String                @db.Uuid
+  instructions   String?
+  dueOn          DateTime?             @db.Date
+  status         String                @default("OPEN") // OPEN | COMPLETED | CANCELED
+  tokenHash      String                @unique
+  tokenExpiresAt DateTime
+  lastReminderAt DateTime?
+  createdAt      DateTime              @default(now())
+  closedAt       DateTime?
+  client         Client                @relation(fields: [clientId], references: [id])
+  application    Application?          @relation(fields: [applicationId], references: [id])
+  items          DocumentRequestItem[]
+
+  @@index([clientId, status])
+}
+
+model DocumentRequestItem {
+  id        String                @id @default(uuid()) @db.Uuid
+  requestId String                @db.Uuid
+  category  String
+  label     String
+  minFiles  Int                   @default(1)
+  request   DocumentRequest       @relation(fields: [requestId], references: [id])
+  links     ApplicationDocument[]
+}
+
+// ───────────────────────── Partners & submissions ─────────────────────────
+
+model Partner {
+  id                   String                @id @default(uuid()) @db.Uuid
+  code                 String                @unique
+  name                 String
+  kind                 String // DIRECT_LENDER | BROKER_NETWORK | AGGREGATOR | AFFILIATE_NETWORK
+  status               String                @default("CANDIDATE") // CANDIDATE | ONBOARDING | APPROVED | DISABLED
+  adapter              String                @default("manual") // manual | mock | stub
+  capabilities         Json                  @default("{}")
+  subAffiliatesAllowed Boolean               @default(false)
+  customerDisclosure   String
+  internalNotes        String?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  accounts             PartnerAccount[]
+  products             PartnerProduct[]
+  submissions          Submission[]
+  receipts             RevenueReceipt[]
+  policies             JurisdictionPolicy[]
+  consents             Consent[]
+  requirements         DocumentRequirement[]
+  imports              StatementImport[]
+}
+
+model PartnerAccount {
+  id             String       @id @default(uuid()) @db.Uuid
+  partnerId      String       @db.Uuid
+  label          String
+  holderName     String
+  externalId     String?
+  /// Name of the environment/secret-manager entry. The secret itself is never stored here.
+  credentialRef  String?
+  mode           String       @default("sandbox") // sandbox | live
+  status         String       @default("PENDING") // PENDING | APPROVED | DISABLED
+  termsReference String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  partner        Partner      @relation(fields: [partnerId], references: [id])
+  submissions    Submission[]
+}
+
+model PartnerProduct {
+  id                String   @id @default(uuid()) @db.Uuid
+  partnerId         String   @db.Uuid
+  productId         String   @db.Uuid
+  enabled           Boolean  @default(false)
+  states            String[]
+  minAmountCents    BigInt
+  maxAmountCents    BigInt
+  expectedFeeBps    Int
+  underlyingLenders String[]
+  partner           Partner  @relation(fields: [partnerId], references: [id])
+  product           Product  @relation(fields: [productId], references: [id])
+
+  @@unique([partnerId, productId])
+}
+
+enum SubmissionStatus {
+  PREPARED
+  SUBMITTED
+  ACCEPTED
+  PENDING
+  DOCUMENTS_REQUESTED
+  APPROVED
+  DECLINED
+  WITHDRAWN
+  FUNDED
+  COMMISSION_PAID
+}
+
+model Submission {
+  id               String                       @id @default(uuid()) @db.Uuid
+  submissionNumber String                       @unique
+  applicationId    String                       @db.Uuid
+  partnerId        String                       @db.Uuid
+  partnerAccountId String                       @db.Uuid
+  productId        String                       @db.Uuid
+  consentId        String                       @db.Uuid
+  status           SubmissionStatus             @default(PREPARED)
+  mode             String                       @default("sandbox")
+  idempotencyKey   String                       @unique
+  externalRef      String?
+  underlyingLender String?
+  overlapFlag      String?
+  requestedCents   BigInt
+  expectedFeeCents BigInt
+  manifest         Json
+  preparedBy       String                       @db.Uuid
+  submittedAt      DateTime?
+  createdAt        DateTime                     @default(now())
+  updatedAt        DateTime                     @updatedAt
+  application      Application                  @relation(fields: [applicationId], references: [id])
+  partner          Partner                      @relation(fields: [partnerId], references: [id])
+  partnerAccount   PartnerAccount               @relation(fields: [partnerAccountId], references: [id])
+  product          Product                      @relation(fields: [productId], references: [id])
+  events           SubmissionStatusEvent[]
+  documents        SubmissionDocumentSnapshot[]
+  fundings         Funding[]
+
+  @@unique([partnerId, externalRef])
+  @@index([applicationId])
+  @@index([status])
+}
+
+model SubmissionStatusEvent {
+  id           String            @id @default(uuid()) @db.Uuid
+  submissionId String            @db.Uuid
+  from         SubmissionStatus?
+  to           SubmissionStatus
+  note         String?
+  actorUserId  String?           @db.Uuid
+  createdAt    DateTime          @default(now())
+  submission   Submission        @relation(fields: [submissionId], references: [id])
+
+  @@index([submissionId])
+}
+
+model SubmissionDocumentSnapshot {
+  id                String          @id @default(uuid()) @db.Uuid
+  submissionId      String          @db.Uuid
+  documentVersionId String          @db.Uuid
+  category          String
+  fileName          String
+  sha256            String
+  createdAt         DateTime        @default(now())
+  submission        Submission      @relation(fields: [submissionId], references: [id])
+  documentVersion   DocumentVersion @relation(fields: [documentVersionId], references: [id])
+
+  @@unique([submissionId, documentVersionId])
+}
+
+/// One funded advance. A renewal is another Funding on the same submission, flagged isRenewal.
+model Funding {
+  id               String                 @id @default(uuid()) @db.Uuid
+  submissionId     String                 @db.Uuid
+  externalRef      String
+  fundedCents      BigInt
+  expectedFeeCents BigInt
+  fundedOn         DateTime               @db.Date
+  isRenewal        Boolean                @default(false)
+  recordedBy       String                 @db.Uuid
+  createdAt        DateTime               @default(now())
+  submission       Submission             @relation(fields: [submissionId], references: [id])
+  receipts         RevenueReceipt[]
+  commissions      CommissionEntry[]
+  exceptions       CalculationException[]
+
+  @@unique([submissionId, externalRef])
+}
+
+// ───────────────────────── Finance ─────────────────────────
+
+model StatementImport {
+  id           String           @id @default(uuid()) @db.Uuid
+  partnerId    String           @db.Uuid
+  statementRef String
+  fileName     String
+  fileSha256   String           @unique
+  rows         Json
+  status       String           @default("PREVIEW") // PREVIEW | COMMITTED | DISCARDED
+  uploadedBy   String           @db.Uuid
+  committedBy  String?          @db.Uuid
+  createdAt    DateTime         @default(now())
+  committedAt  DateTime?
+  partner      Partner          @relation(fields: [partnerId], references: [id])
+  receipts     RevenueReceipt[]
+}
+
+model RevenueReceipt {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  partnerId          String                 @db.Uuid
+  fundingId          String?                @db.Uuid
+  importId           String?                @db.Uuid
+  statementRef       String
+  /// partner + line reference; the guard against importing the same money twice
+  dedupeKey          String                 @unique
+  externalFundingRef String
+  kind               String                 @default("RECEIPT") // RECEIPT | ADJUSTMENT | REVERSAL
+  reversalOfId       String?                @unique @db.Uuid
+  amountCents        BigInt
+  currency           String                 @default("USD")
+  receivedOn         DateTime               @db.Date
+  status             String                 @default("UNMATCHED") // UNMATCHED | MATCHED | CLEARED | REVERSED
+  mode               String                 @default("sandbox")
+  clearedBy          String?                @db.Uuid
+  clearedAt          DateTime?
+  createdAt          DateTime               @default(now())
+  partner            Partner                @relation(fields: [partnerId], references: [id])
+  funding            Funding?               @relation(fields: [fundingId], references: [id])
+  import             StatementImport?       @relation(fields: [importId], references: [id])
+  reversalOf         RevenueReceipt?        @relation("reversal", fields: [reversalOfId], references: [id])
+  reversedBy         RevenueReceipt?        @relation("reversal")
+  commissions        CommissionEntry[]
+  exceptions         CalculationException[]
+
+  @@index([status])
+  @@index([fundingId])
+}
+
+model CompensationPlan {
+  id          String                    @id @default(uuid()) @db.Uuid
+  code        String                    @unique
+  name        String
+  description String
+  versions    CompensationPlanVersion[]
+}
+
+model CompensationPlanVersion {
+  id              String             @id @default(uuid()) @db.Uuid
+  planId          String             @db.Uuid
+  version         Int
+  label           String
+  /// DRAFT: editable, simulator only. SANDBOX_ACTIVE: used for sandbox receipts. APPROVED: counsel approved. RETIRED.
+  status          String             @default("DRAFT")
+  tierSource      String // SUBSCRIPTION | PRODUCTION_RANK
+  overrideBasis   String // COLLECTED_FEE | FUNDED_PRINCIPAL
+  maxDepth        Int                @default(1)
+  minRetentionBps Int
+  reserveBps      Int                @default(0)
+  rankThresholds  Json               @default("[]")
+  approvalRef     String?
+  approvedBy      String?            @db.Uuid
+  createdAt       DateTime           @default(now())
+  plan            CompensationPlan   @relation(fields: [planId], references: [id])
+  rules           CompensationRule[]
+
+  @@unique([planId, version])
+}
+
+model CompensationRule {
+  id            String                  @id @default(uuid()) @db.Uuid
+  planVersionId String                  @db.Uuid
+  kind          String // DIRECT | OVERRIDE | SUBSCRIPTION_REFERRAL | PROHIBIT
+  tier          String // plan code or rank code; "*" for PROHIBIT
+  level         Int                     @default(0)
+  rateBps       Int                     @default(0)
+  fixedCents    BigInt                  @default(0)
+  capCents      BigInt?
+  productId     String?                 @db.Uuid
+  planVersion   CompensationPlanVersion @relation(fields: [planVersionId], references: [id])
+
+  @@index([planVersionId])
+}
+
+enum CommissionStatus {
+  ESTIMATED
+  AWAITING_FUNDING
+  AWAITING_RECEIPT
+  COMPLIANCE_HOLD
+  CLEARED
+  APPROVED
+  PAID
+  REVERSED
+  DISPUTED
+  SUPERSEDED
+}
+
+model CommissionEntry {
+  id           String           @id @default(uuid()) @db.Uuid
+  dedupeKey    String           @unique
+  memberId     String           @db.Uuid
+  submissionId String           @db.Uuid
+  fundingId    String?          @db.Uuid
+  receiptId    String?          @db.Uuid // null while only an estimate
+  kind         String // DIRECT | OVERRIDE
+  level        Int
+  basisCents   BigInt
+  rateBps      Int
+  amountCents  BigInt
+  status       CommissionStatus
+  statusReason String?
+  ruleSnapshot Json
+  mode         String           @default("sandbox")
+  approvedBy   String?          @db.Uuid
+  approvedAt   DateTime?
+  payoutItemId String?          @db.Uuid
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  member       Member           @relation(fields: [memberId], references: [id])
+  funding      Funding?         @relation(fields: [fundingId], references: [id])
+  receipt      RevenueReceipt?  @relation(fields: [receiptId], references: [id])
+  payoutItem   PayoutItem?      @relation(fields: [payoutItemId], references: [id])
+  disputes     Dispute[]
+
+  @@index([memberId, status])
+  @@index([fundingId])
+  @@index([submissionId])
+}
+
+model CalculationException {
+  id         String         @id @default(uuid()) @db.Uuid
+  receiptId  String         @db.Uuid
+  fundingId  String         @db.Uuid
+  code       String // MARGIN | PROHIBITED_PRODUCT | NO_PLAN | NO_RULE | COMPLIANCE
+  detail     Json
+  status     String         @default("OPEN") // OPEN | RESOLVED
+  resolution String?
+  resolvedBy String?        @db.Uuid
+  createdAt  DateTime       @default(now())
+  resolvedAt DateTime?
+  receipt    RevenueReceipt @relation(fields: [receiptId], references: [id])
+  funding    Funding        @relation(fields: [fundingId], references: [id])
+
+  @@index([status])
+}
+
+enum LedgerBook {
+  PARTNER_REVENUE
+  TRANSACTION_COMMISSION
+  SUBSCRIPTION
+}
+
+/// Append-only (trigger). Corrections are new entries with reversalOfId set.
+model JournalEntry {
+  id             String        @id @default(uuid()) @db.Uuid
+  book           LedgerBook
+  idempotencyKey String        @unique
+  description    String
+  refType        String
+  refId          String        @db.Uuid
+  reversalOfId   String?       @unique @db.Uuid
+  mode           String        @default("sandbox")
+  postedAt       DateTime      @default(now())
+  lines          JournalLine[]
+  reversalOf     JournalEntry? @relation("journalReversal", fields: [reversalOfId], references: [id])
+  reversedBy     JournalEntry? @relation("journalReversal")
+
+  @@index([refType, refId])
+}
+
+model JournalLine {
+  id          String       @id @default(uuid()) @db.Uuid
+  entryId     String       @db.Uuid
+  account     String // CASH | PARTNER_REVENUE | COMMISSION_EXPENSE | COMMISSION_PAYABLE | SUBSCRIPTION_REVENUE
+  memberId    String?      @db.Uuid
+  debitCents  BigInt       @default(0)
+  creditCents BigInt       @default(0)
+  entry       JournalEntry @relation(fields: [entryId], references: [id])
+
+  @@index([account, memberId])
+  @@index([entryId])
+}
+
+model PayeeProfile {
+  id            String    @id @default(uuid()) @db.Uuid
+  memberId      String    @unique @db.Uuid
+  legalName     String
+  taxFormStatus String    @default("NOT_RECEIVED") // NOT_RECEIVED | RECEIVED | VERIFIED
+  /// Reference in the bank's own payee system. Account and routing numbers are never stored.
+  bankPayeeRef  String?
+  accountLast4  String?
+  verifiedBy    String?   @db.Uuid
+  verifiedAt    DateTime?
+  updatedAt     DateTime  @updatedAt
+  member        Member    @relation(fields: [memberId], references: [id])
+}
+
+model PayoutBatch {
+  id               String           @id @default(uuid()) @db.Uuid
+  batchNumber      String           @unique
+  status           String           @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED | EXPORTED | PAID | CANCELED
+  mode             String           @default("sandbox")
+  totalCents       BigInt
+  createdBy        String           @db.Uuid
+  bankConfirmation String?
+  createdAt        DateTime         @default(now())
+  paidAt           DateTime?
+  items            PayoutItem[]
+  approvals        PayoutApproval[]
+}
+
+model PayoutItem {
+  id          String            @id @default(uuid()) @db.Uuid
+  batchId     String            @db.Uuid
+  memberId    String            @db.Uuid
+  amountCents BigInt
+  batch       PayoutBatch       @relation(fields: [batchId], references: [id])
+  member      Member            @relation(fields: [memberId], references: [id])
+  entries     CommissionEntry[]
+
+  @@unique([batchId, memberId])
+}
+
+model PayoutApproval {
+  id        String      @id @default(uuid()) @db.Uuid
+  batchId   String      @db.Uuid
+  userId    String      @db.Uuid
+  createdAt DateTime    @default(now())
+  batch     PayoutBatch @relation(fields: [batchId], references: [id])
+
+  @@unique([batchId, userId])
+}
+
+model Dispute {
+  id                String           @id @default(uuid()) @db.Uuid
+  memberId          String           @db.Uuid
+  commissionEntryId String           @db.Uuid
+  priorStatus       CommissionStatus
+  reason            String
+  status            String           @default("OPEN") // OPEN | RESOLVED
+  resolution        String?
+  resolvedBy        String?          @db.Uuid
+  createdAt         DateTime         @default(now())
+  resolvedAt        DateTime?
+  member            Member           @relation(fields: [memberId], references: [id])
+  commissionEntry   CommissionEntry  @relation(fields: [commissionEntryId], references: [id])
+}
+
+// ───────────────────────── Agreements, comms, operations ─────────────────────────
+
+model Agreement {
+  id          String                @id @default(uuid()) @db.Uuid
+  code        String // TERMS | PRIVACY | MEMBER_AGREEMENT | COMPLIANCE_TRAINING
+  version     Int
+  title       String
+  body        String
+  status      PublishStatus         @default(DRAFT)
+  createdAt   DateTime              @default(now())
+  acceptances AgreementAcceptance[]
+
+  @@unique([code, version])
+}
+
+model AgreementAcceptance {
+  id          String    @id @default(uuid()) @db.Uuid
+  agreementId String    @db.Uuid
+  userId      String    @db.Uuid
+  ipHash      String?
+  acceptedAt  DateTime  @default(now())
+  agreement   Agreement @relation(fields: [agreementId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@unique([agreementId, userId])
+}
+
+model MarketingMaterial {
+  id         String        @id @default(uuid()) @db.Uuid
+  title      String
+  body       String
+  channel    String
+  status     PublishStatus @default(DRAFT)
+  approvedBy String?       @db.Uuid
+  createdAt  DateTime      @default(now())
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  title     String
+  body      String
+  href      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId, readAt])
+}
+
+model EmailMessage {
+  id         String   @id @default(uuid()) @db.Uuid
+  toAddress  String
+  template   String
+  subject    String
+  body       String // stored only by the dev provider
+  provider   String
+  providerId String?
+  status     String // SENT | BOUNCED | COMPLAINED
+  createdAt  DateTime @default(now())
+
+  @@index([toAddress])
+}
+
+model EmailSuppression {
+  address   String   @id
+  reason    String
+  createdAt DateTime @default(now())
+}
+
+model SupportTicket {
+  id           String           @id @default(uuid()) @db.Uuid
+  ticketNumber String           @unique
+  openedBy     String           @db.Uuid
+  subject      String
+  status       String           @default("OPEN") // OPEN | WAITING | CLOSED
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  messages     SupportMessage[]
+
+  @@index([openedBy])
+}
+
+model SupportMessage {
+  id        String        @id @default(uuid()) @db.Uuid
+  ticketId  String        @db.Uuid
+  authorId  String        @db.Uuid
+  fromStaff Boolean
+  body      String
+  createdAt DateTime      @default(now())
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id])
+
+  @@index([ticketId])
+}
+
+/// Append-only (trigger).
+model AuditEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @db.Uuid
+  actorKind   String // STAFF | MEMBER | CLIENT | SYSTEM
+  action      String
+  targetType  String
+  targetId    String?
+  detail      Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([targetType, targetId])
+  @@index([createdAt])
+}
+
+model IntegrationConfig {
+  code        String    @id
+  name        String
+  category    String
+  enabled     Boolean   @default(false)
+  capability  String
+  envKeys     String[]
+  notes       String?
+  lastOkAt    DateTime?
+  lastErrorAt DateTime?
+  lastError   String?
+  updatedAt   DateTime  @updatedAt
+}
+
+model OutboxJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  kind           String
+  idempotencyKey String    @unique
+  payload        Json
+  status         String    @default("PENDING") // PENDING | RUNNING | DONE | DEAD
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(8)
+  runAt          DateTime  @default(now())
+  lockedAt       DateTime?
+  lastError      String?
+  createdAt      DateTime  @default(now())
+  finishedAt     DateTime?
+
+  @@index([status, runAt])
+}
