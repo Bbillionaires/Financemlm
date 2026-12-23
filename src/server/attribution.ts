@@ -54,10 +54,10 @@ export type AttributionSnapshot = {
   members: { memberId: string; level: number; memberNumber: string; subscriptionTier: string; productionRank: string }[];
 };
 
-/** Tier from a paid or trial subscription in good standing, otherwise FREE. */
+/** Tier from a paid or trial subscription in good standing, otherwise FREE. A canceled plan lasts until its paid period ends. */
 export async function subscriptionTier(tx: Tx, memberId: string): Promise<string> {
   const s = await tx.subscription.findFirst({
-    where: { memberId, OR: [{ status: { in: ["ACTIVE", "TRIAL"] } }, { status: "PAST_DUE", gracePeriodEndsAt: { gt: new Date() } }] },
+    where: { memberId, OR: [{ status: { in: ["ACTIVE", "TRIAL"] } }, { status: "PAST_DUE", gracePeriodEndsAt: { gt: new Date() } }, { status: "CANCELED", currentPeriodEnd: { gt: new Date() } }] },
     orderBy: { planVersion: { plan: { sortOrder: "desc" } } }, select: { planVersion: { select: { plan: { select: { code: true } } } } },
   });
   return s?.planVersion.plan.code ?? "FREE";
