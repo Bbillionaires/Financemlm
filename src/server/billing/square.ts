@@ -108,3 +108,4 @@ export const squareAdapter: BillingAdapter = {
     return e;
   },
 };
+export async function probeSquare() { await api("GET", `/v2/locations/${encodeURIComponent(env().SQUARE_LOCATION_ID ?? "main")}`); }

@@ -27,6 +27,7 @@ const schema = z
     EMAIL_FROM: z.string().default("no-reply@example.test"),
     SES_REGION: z.string().default("us-east-1"),
     SES_CONFIGURATION_SET: opt,
+    SES_SNS_TOPIC_ARN: opt,
     NEXT_PUBLIC_TURNSTILE_SITE_KEY: opt,
     TURNSTILE_SECRET_KEY: opt,
     SQUARE_ENV: z.enum(["sandbox", "production"]).default("sandbox"),

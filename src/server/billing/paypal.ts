@@ -89,3 +89,4 @@ export const paypalAdapter: BillingAdapter = {
   },
 };
 export const resetPayPalToken = () => { token = undefined; };
+export async function probePayPal() { resetPayPalToken(); await accessToken(); }

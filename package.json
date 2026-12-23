@@ -28,6 +28,7 @@
     "@aws-sdk/client-s3": "^3.1196.0",
     "@aws-sdk/client-sesv2": "^3.1196.0",
     "@aws-sdk/s3-request-presigner": "^3.1196.0",
+    "@fontsource-variable/public-sans": "^5.3.1",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "better-auth": "^1.7.31",

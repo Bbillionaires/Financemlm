@@ -1,12 +1,12 @@
 import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound as missing, redirect } from "next/navigation";
 import { env } from "@/lib/env";
 import { hashIp } from "@/lib/crypto";
 import { auth } from "./auth";
 import { can, isStaff, loadActor, type Actor, type Permission } from "./actor";
-import { forbidden } from "@/lib/errors";
+import { AppError, forbidden } from "@/lib/errors";
 
 export const getSession = cache(async () => auth().api.getSession({ headers: await headers() }));
 
@@ -52,4 +52,9 @@ export async function staffPage(permission?: Permission) {
   if (await staffNeedsMfa()) redirect("/account/security?required=1");
   if (permission && !can(a, permission)) redirect("/admin?denied=1");
   return a;
+}
+
+/** For pages: a record that is missing or not theirs looks the same, a plain 404. */
+export async function orNotFound<T>(p: Promise<T>): Promise<T> {
+  try { return await p; } catch (e) { if (e instanceof AppError && [403, 404].includes(e.status)) missing(); throw e; }
 }
