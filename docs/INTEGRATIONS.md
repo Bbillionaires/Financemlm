@@ -7,7 +7,7 @@
 - [ ] Create two private buckets per environment: one standard, one restricted (case and medical files)
 - [ ] Turn on Block Public Access and default KMS encryption; refuse requests without TLS
 - [ ] Give the app a user limited to `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on those buckets, plus the KMS key
-- [ ] Allow `PUT` from the site's address in CORS, with the headers `content-type` and `x-amz-*`
+- [ ] Allow `PUT` from the site's address in CORS, with the headers `content-type` and `x-amz-server-side-encryption` (and `x-amz-server-side-encryption-aws-kms-key-id` with KMS)
 - [ ] Set `STORAGE_PROVIDER=s3`, `S3_BUCKET`, `S3_RESTRICTED_BUCKET`, `S3_REGION`, `S3_KMS_KEY_ID`, and the AWS keys
 - [ ] Upload, open and delete a test file
 

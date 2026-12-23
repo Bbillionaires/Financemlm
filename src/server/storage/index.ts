@@ -90,10 +90,10 @@ export class S3Storage implements Storage {
   }
   async read(key: string) { return Buffer.from(await (await this.client(key).send(new GetObjectCommand(this.at(key)))).Body!.transformToByteArray()); }
   async remove(key: string) { await this.client(key).send(new DeleteObjectCommand(this.at(key))); }
-  /** Lets browsers on this site, and no other, upload with a signed link. */
+  /** Lets browsers on this site, and no other, upload with a signed link. Railway buckets do not understand "x-amz-*". */
   async allowUploadsFrom(origin: string) {
     for (const [client, Bucket] of [[this.standard, env().S3_BUCKET!], [this.restricted, env().S3_RESTRICTED_BUCKET!]] as const) {
-      await client.send(new PutBucketCorsCommand({ Bucket, CORSConfiguration: { CORSRules: [{ AllowedOrigins: [origin], AllowedMethods: ["PUT"], AllowedHeaders: ["content-type", "x-amz-*"], MaxAgeSeconds: 3600 }] } }));
+      await client.send(new PutBucketCorsCommand({ Bucket, CORSConfiguration: { CORSRules: [{ AllowedOrigins: [origin], AllowedMethods: ["PUT"], AllowedHeaders: ["content-type", "x-amz-server-side-encryption", "x-amz-server-side-encryption-aws-kms-key-id"], MaxAgeSeconds: 3600 }] } }));
     }
   }
 }
