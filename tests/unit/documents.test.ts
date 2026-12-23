@@ -24,7 +24,7 @@ describe("file inspection", () => {
     expect(reason(office({ "xl/vbaProject.bin": new Uint8Array(4) }), "a.xlsx")).toMatch(/macros/);
     expect(reason(pdf("/OpenAction<</S/JavaScript>>\n<</S/JavaScript>>"), "a.pdf")).toMatch(/scripts/);
     expect(reason(pdf("<</S/J#61vaScript>>"), "a.pdf")).toMatch(/scripts/);
-    expect(reason(office({ "xl/big.xml": new Uint8Array(60 * 1024 * 1024) }), "a.xlsx")).toMatch(/unsafe size/);
+    expect(reason(office({ "xl/big.xml": new Uint8Array(12 * 1024 * 1024) }), "a.xlsx")).toMatch(/unsafe size/);
   });
   it("ignores byte patterns inside PDF streams", () => expect(reason(pdf("\nstream\nxx/JS yy\nendstream"), "a.pdf")).toBe("application/pdf"));
 });

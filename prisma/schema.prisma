@@ -445,20 +445,21 @@ model ClientAttribution {
 }
 
 model Consent {
-  id              String       @id @default(uuid()) @db.Uuid
-  clientId        String       @db.Uuid
-  applicationId   String?      @db.Uuid
-  partnerId       String?      @db.Uuid
-  purpose         String // APPLICATION_PROCESSING | PARTNER_SHARING | DOCUMENT_REUSE | MARKETING
-  text            String
-  textVersion     String
-  grantedByUserId String       @db.Uuid
-  grantedAt       DateTime     @default(now())
-  revokedAt       DateTime?
-  ipHash          String?
-  client          Client       @relation(fields: [clientId], references: [id])
-  application     Application? @relation(fields: [applicationId], references: [id])
-  partner         Partner?     @relation(fields: [partnerId], references: [id])
+  id                  String               @id @default(uuid()) @db.Uuid
+  clientId            String               @db.Uuid
+  applicationId       String?              @db.Uuid
+  partnerId           String?              @db.Uuid
+  purpose             String // APPLICATION_PROCESSING | PARTNER_SHARING | DOCUMENT_REUSE | MARKETING
+  text                String
+  textVersion         String
+  grantedByUserId     String               @db.Uuid
+  grantedAt           DateTime             @default(now())
+  revokedAt           DateTime?
+  ipHash              String?
+  client              Client               @relation(fields: [clientId], references: [id])
+  application         Application?         @relation(fields: [applicationId], references: [id])
+  partner             Partner?             @relation(fields: [partnerId], references: [id])
+  destinationProposal DestinationProposal?
 
   @@index([clientId, purpose])
 }
@@ -610,6 +611,7 @@ model Application {
   consents         Consent[]
   messages         ApplicationMessage[]
   memberNotes      MemberNote[]
+  proposals        DestinationProposal[]
 
   @@index([clientId])
   @@index([attributedMemberId, status])
@@ -791,6 +793,8 @@ model Partner {
   consents             Consent[]
   requirements         DocumentRequirement[]
   imports              StatementImport[]
+  proposals            DestinationProposal[]
+  events               PartnerEvent[]
 }
 
 model PartnerAccount {
@@ -898,6 +902,36 @@ model SubmissionDocumentSnapshot {
   documentVersion   DocumentVersion @relation(fields: [documentVersionId], references: [id])
 
   @@unique([submissionId, documentVersionId])
+}
+
+/// Staff suggest a destination; the customer consents (or declines) per destination before anything is prepared.
+model DestinationProposal {
+  id               String      @id @default(uuid()) @db.Uuid
+  applicationId    String      @db.Uuid
+  partnerId        String      @db.Uuid
+  partnerAccountId String      @db.Uuid
+  status           String      @default("PENDING") // PENDING | CONSENTED | DECLINED | USED
+  consentId        String?     @unique @db.Uuid
+  proposedBy       String      @db.Uuid
+  createdAt        DateTime    @default(now())
+  decidedAt        DateTime?
+  application      Application @relation(fields: [applicationId], references: [id])
+  partner          Partner     @relation(fields: [partnerId], references: [id])
+  consent          Consent?    @relation(fields: [consentId], references: [id])
+
+  @@index([applicationId, status])
+}
+
+/// Inbound partner notifications, kept for replay protection.
+model PartnerEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  partnerId       String   @db.Uuid
+  externalEventId String
+  type            String
+  createdAt       DateTime @default(now())
+  partner         Partner  @relation(fields: [partnerId], references: [id])
+
+  @@unique([partnerId, externalEventId])
 }
 
 /// One funded advance. A renewal is another Funding on the same submission, flagged isRenewal.

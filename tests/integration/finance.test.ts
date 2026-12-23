@@ -1,0 +1,244 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { db, serializable } from "@/lib/db";
+import { sum } from "@/lib/money";
+import { toCsv, toXlsx } from "@/lib/tabular";
+import type { Actor } from "@/server/actor";
+import { activateInSandbox, approveForProduction, createVersion, simulate } from "@/server/compensation/service";
+import { revokePolicy } from "@/server/compliance";
+import { accrue, approveCommissions, listCommissions, memberCommissions, openDispute, recheckHold, resolveDispute, resolveException } from "@/server/finance/commissions";
+import { payableBalance, post } from "@/server/finance/journal";
+import { approveBatch, cancelBatch, confirmBatchPaid, createBatch, exportBatch, previewPayouts, startPayeeOnboarding, verifyPayee } from "@/server/finance/payouts";
+import { clearReceipt, commitStatement, matchReceipt, previewStatement, reverseReceipt, type StatementRow } from "@/server/finance/receipts";
+import { client, code, funded, member, staff } from "./fixtures";
+
+const COLS = ["line_ref", "funding_ref", "type", "amount", "received_on"];
+let finance: Actor; let n = 0;
+beforeAll(async () => { finance = await staff("FINANCE"); });
+
+async function importLines(lines: [ref: string, funding: string, type: string, amount: string][], as: "csv" | "xlsx" = "csv") {
+  const partnerId = (await db.partner.findUniqueOrThrow({ where: { code: "DAC" } })).id;
+  const rows = lines.map((l) => [...l, "2026-12-10"]);
+  const data = as === "csv" ? Buffer.from(toCsv(COLS, rows)) : Buffer.from(toXlsx(COLS, rows));
+  const imp = await previewStatement(finance, { partnerId, statementRef: `ST-${++n}`, fileName: `s.${as}`, data });
+  return { imp, rows: imp.rows as unknown as StatementRow[], commit: () => commitStatement(finance, imp.id) };
+}
+async function receive(fundingRef: string, amount: string, type = "receipt") {
+  const ref = `L-${++n}`;
+  await (await importLines([[ref, fundingRef, type, amount]])).commit();
+  const r = await db.revenueReceipt.findFirstOrThrow({ where: { externalFundingRef: fundingRef, dedupeKey: { endsWith: `:${ref}` } } });
+  return { id: r.id, result: await clearReceipt(finance, r.id) };
+}
+const live = (fundingId: string) => db.commissionEntry.findMany({ where: { fundingId, receiptId: { not: null }, status: { not: "REVERSED" } }, orderBy: [{ level: "asc" }, { createdAt: "asc" }] });
+const net = async (memberId: string) => serializable((tx) => payableBalance(tx, memberId));
+async function pair(direct = "AGENCY", sponsor = "AGENCY") {
+  const up = await member({ plan: sponsor }); const m = await member({ plan: direct, sponsorId: up.member.id });
+  return { up, m };
+}
+async function booksBalance() {
+  const [r] = await db.$queryRaw<{ d: bigint; c: bigint }[]>`SELECT sum("debitCents")::bigint d, sum("creditCents")::bigint c FROM "JournalLine"`;
+  expect(r!.d).toBe(r!.c);
+}
+
+describe("statement import", () => {
+  it("classifies lines, dedupes, and records money only on commit", async () => {
+    const f = await funded();
+    const p = await importLines([["A-1", f.ref, "receipt", "10,000.00"], ["a-1", f.ref, "receipt", "10000"], ["A-2", "NOPE", "receipt", "5"], ["A-3", f.ref, "receipt", "1.234"]]);
+    expect(p.rows.map((r) => r.outcome)).toEqual(["MATCHED", "DUPLICATE", "UNMATCHED", "INVALID"]);
+    await expect(p.commit()).rejects.toThrow(/invalid lines/);
+    const good = await importLines([["A-1", f.ref, "receipt", "10,000.00"], ["A-2", "NOPE", "receipt", "5"]], "xlsx");
+    expect(await good.commit()).toBe(2);
+    await expect(good.commit()).rejects.toEqual(code("CONFLICT"));
+    // The same money on a different statement is still a duplicate.
+    const again = await importLines([["A-1", f.ref, "receipt", "10000"], ["A-9", f.ref, "adjustment", "-1"]]);
+    expect(again.rows.map((r) => r.outcome)).toEqual(["DUPLICATE", "MATCHED"]);
+    expect(await again.commit()).toBe(1);
+    const lost = await db.revenueReceipt.findFirstOrThrow({ where: { externalFundingRef: "NOPE" } });
+    await expect(clearReceipt(finance, lost.id)).rejects.toThrow(/Match this receipt/);
+    await matchReceipt(finance, lost.id, f.ref);
+    expect(await db.commissionEntry.count({ where: { receiptId: { not: null }, fundingId: f.funding.id } })).toBe(0);
+  });
+  it("refuses the same file twice", async () => {
+    const f = await funded(); const partnerId = f.submission.partnerId;
+    const data = Buffer.from(toCsv(COLS, [["Z-1", f.ref, "receipt", "1", "2026-12-10"]]));
+    await previewStatement(finance, { partnerId, statementRef: "S", fileName: "a.csv", data });
+    await expect(previewStatement(finance, { partnerId, statementRef: "S2", fileName: "b.csv", data })).rejects.toEqual(code("DUPLICATE_FILE"));
+  });
+});
+
+describe("accrual", () => {
+  it("posts direct and sponsor commissions once, even under concurrent clearing", async () => {
+    const { up, m } = await pair("PROFESSIONAL", "AGENCY");
+    const f = await funded({ memberId: m.member.id });
+    expect((await db.commissionEntry.findMany({ where: { fundingId: f.funding.id } })).map((e) => e.status)).toEqual(["AWAITING_RECEIPT", "AWAITING_RECEIPT"]);
+    await (await importLines([[`C-${++n}`, f.ref, "receipt", "10000"]])).commit();
+    const r = await db.revenueReceipt.findFirstOrThrow({ where: { fundingId: f.funding.id } });
+    const tries = await Promise.allSettled(Array.from({ length: 4 }, () => clearReceipt(finance, r.id)));
+    expect(tries.filter((t) => t.status === "fulfilled")).toHaveLength(1);
+    expect((await live(f.funding.id)).map((e) => [e.kind, e.amountCents, e.status])).toEqual([["DIRECT", 3_500_00n, "CLEARED"], ["OVERRIDE", 150_00n, "CLEARED"]]);
+    await serializable((tx) => accrue(tx, r.id));
+    expect(await net(m.member.id)).toBe(3_500_00n);
+    expect(await net(up.member.id)).toBe(150_00n);
+    await booksBalance();
+  });
+  it("uses the terms frozen at submission after an upgrade, plan change and cancellation", async () => {
+    const { m } = await pair("BASIC");
+    const f = await funded({ memberId: m.member.id });
+    const agency = await db.membershipPlanVersion.findFirstOrThrow({ where: { plan: { code: "AGENCY" } } });
+    await db.subscription.updateMany({ where: { memberId: m.member.id }, data: { planVersionId: agency.id, status: "CANCELED" } });
+    await receive(f.ref, "10000");
+    expect((await live(f.funding.id))[0]!.amountCents).toBe(2_000_00n);
+  });
+  it("converges for split payments, a partial refund and a full reversal", async () => {
+    const { m, up } = await pair();
+    const f = await funded({ memberId: m.member.id });
+    const a = await receive(f.ref, "3333.33"); await receive(f.ref, "6666.67");
+    expect(await net(m.member.id)).toBe(5_000_00n);
+    await receive(f.ref, "-1000", "adjustment");
+    expect(await net(m.member.id)).toBe(4_500_00n);
+    await reverseReceipt(finance, a.id, "Chargeback by lender");
+    expect(await net(m.member.id)).toBe(2_833_34n);
+    expect(await net(up.member.id)).toBe(85_00n);
+    expect(sum((await live(f.funding.id)).filter((e) => e.memberId === m.member.id).map((e) => e.amountCents))).toBe(2_833_34n);
+    await expect(reverseReceipt(finance, a.id, "Chargeback by lender")).rejects.toEqual(code("CONFLICT"));
+    await booksBalance();
+  });
+  it("sends margin failures to the exception queue without posting or prorating", async () => {
+    const v3 = await db.compensationPlanVersion.findFirstOrThrow({ where: { overrideBasis: "FUNDED_PRINCIPAL" } });
+    const v1 = await db.compensationPlanVersion.findFirstOrThrow({ where: { status: "SANDBOX_ACTIVE" } });
+    await db.compensationPlanVersion.update({ where: { id: v1.id }, data: { status: "RETIRED" } });
+    await db.compensationPlanVersion.update({ where: { id: v3.id }, data: { status: "SANDBOX_ACTIVE" } });
+    const { m } = await pair(); let f;
+    try { f = await funded({ memberId: m.member.id, fee: 3_000_00n }); } finally {
+      await db.compensationPlanVersion.update({ where: { id: v3.id }, data: { status: "DRAFT" } });
+      await db.compensationPlanVersion.update({ where: { id: v1.id }, data: { status: "SANDBOX_ACTIVE" } });
+    }
+    const r = await receive(f.ref, "3000");
+    expect(r.result).toEqual({ posted: 0, exception: "MARGIN" });
+    expect(await live(f.funding.id)).toEqual([]);
+    const x = await db.calculationException.findFirstOrThrow({ where: { receiptId: r.id } });
+    await resolveException(finance, x.id, "RETRY", "");
+    expect(await db.calculationException.count({ where: { receiptId: r.id } })).toBe(1);
+    // More money arrives: the cumulative result now fits, posts in full, and closes the exception.
+    expect((await receive(f.ref, "7000")).result.posted).toBe(2);
+    expect((await db.calculationException.findUniqueOrThrow({ where: { id: x.id } })).status).toBe("RESOLVED");
+    expect(await net(m.member.id)).toBe(5_000_00n);
+  });
+  it("blocks payouts on residential mortgage and other prohibited products", async () => {
+    const m = await member({ plan: "AGENCY" }); const f = await funded({ memberId: m.member.id });
+    const home = await db.product.findUniqueOrThrow({ where: { code: "HOME_PURCHASE" } });
+    // Even if someone flips the allow flag, the residential flag still blocks it.
+    await db.product.update({ where: { id: home.id }, data: { referralCompAllowed: true } });
+    await db.submission.update({ where: { id: f.submission.id }, data: { productId: home.id } });
+    expect((await receive(f.ref, "10000")).result.exception).toBe("PROHIBITED_PRODUCT");
+    expect(await net(m.member.id)).toBe(0n);
+  });
+  it("holds commissions without a compensation approval, and cannot release them by hand", async () => {
+    const m = await member({ plan: "AGENCY" }); const f = await funded({ memberId: m.member.id });
+    const pol = await db.jurisdictionPolicy.findFirstOrThrow({ where: { activity: "MEMBER_COMPENSATION", productId: f.submission.productId } });
+    await revokePolicy(await staff("COMPLIANCE"), pol.id, "test");
+    await receive(f.ref, "10000");
+    const [e] = await live(f.funding.id);
+    expect(e!.status).toBe("COMPLIANCE_HOLD");
+    await expect(approveCommissions(finance, [e!.id])).rejects.toEqual(code("CONFLICT"));
+    await expect(recheckHold(finance, e!.id)).rejects.toEqual(code("COMPLIANCE_BLOCKED"));
+    await db.jurisdictionPolicy.update({ where: { id: pol.id }, data: { revokedAt: null } });
+    await recheckHold(finance, e!.id);
+    expect((await live(f.funding.id))[0]!.status).toBe("CLEARED");
+  });
+  it("records the fee but owes nobody when there is no referring member", async () => {
+    const f = await funded(); expect((await receive(f.ref, "10000")).result).toEqual({ posted: 0 });
+  });
+});
+
+describe("ledger guarantees", () => {
+  it("rejects edits, deletes and unbalanced entries in the database itself", async () => {
+    const line = await db.journalLine.findFirstOrThrow();
+    await expect(db.journalLine.update({ where: { id: line.id }, data: { debitCents: 1n } })).rejects.toThrow(/append-only/);
+    await expect(db.journalEntry.deleteMany({})).rejects.toThrow(/append-only/);
+    const base = { book: "SUBSCRIPTION" as const, description: "x", refType: "x", refId: line.id };
+    await expect(db.$transaction((tx) => tx.journalEntry.create({ data: { ...base, idempotencyKey: "bad1", lines: { create: [{ account: "CASH", debitCents: 5n }, { account: "CASH", creditCents: 4n }] } } }))).rejects.toThrow(/not balanced/);
+    await expect(db.$transaction((tx) => tx.journalEntry.create({ data: { ...base, idempotencyKey: "bad2" } }))).rejects.toThrow(/not balanced/);
+    const p = { ...base, key: "once", mode: "sandbox" };
+    expect(await serializable((tx) => post(tx, p, { account: "CASH" }, { account: "SUBSCRIPTION_REVENUE" }, 5n))).not.toBeNull();
+    expect(await serializable((tx) => post(tx, p, { account: "CASH" }, { account: "SUBSCRIPTION_REVENUE" }, 5n))).toBeNull();
+  });
+});
+
+describe("payouts", () => {
+  async function approved() {
+    const m = await member({ plan: "AGENCY" }); const f = await funded({ memberId: m.member.id }); const r = await receive(f.ref, "10000");
+    const ids = (await live(f.funding.id)).map((e) => e.id);
+    await approveCommissions(finance, ids);
+    return { m, f, r, ids };
+  }
+  async function verify(m: Awaited<ReturnType<typeof member>>) {
+    await startPayeeOnboarding(m.actor, "Legal Name");
+    await expect(verifyPayee(finance, m.member.id, { taxFormStatus: "VERIFIED", bankPayeeRef: "123456789012" })).rejects.toThrow(/account or routing/);
+    await verifyPayee(finance, m.member.id, { taxFormStatus: "VERIFIED", bankPayeeRef: "BANK-PAYEE-7", accountLast4: "1234" });
+  }
+  it("requires verification, two approvers, export and bank confirmation, then recovers a later reversal", async () => {
+    const { m, r } = await approved();
+    expect((await previewPayouts(finance)).skipped.find((s) => s.memberNumber === m.member.memberNumber)?.reason).toMatch(/not verified/);
+    await verify(m);
+    const batch = await createBatch(finance);
+    await expect(exportBatch(finance, batch.id)).rejects.toEqual(code("BLOCKED"));
+    expect(await approveBatch(finance, batch.id)).toBe(false);
+    await expect(approveBatch(finance, batch.id)).rejects.toEqual(code("FORBIDDEN"));
+    await expect(approveBatch(await staff("INTAKE_REVIEWER"), batch.id)).rejects.toEqual(code("FORBIDDEN"));
+    expect(await approveBatch(await staff("FINANCE"), batch.id)).toBe(true);
+    await expect(confirmBatchPaid(finance, batch.id, "ACH-1")).rejects.toEqual(code("CONFLICT"));
+    const file = await exportBatch(finance, batch.id);
+    expect(file.name).toMatch(/SANDBOX/); expect(file.csv).toContain("BANK-PAYEE-7"); expect(file.csv).toContain("5000.00");
+    await confirmBatchPaid(finance, batch.id, "ACH-1");
+    await expect(confirmBatchPaid(finance, batch.id, "ACH-1")).rejects.toEqual(code("CONFLICT"));
+    expect(await net(m.member.id)).toBe(0n);
+
+    await reverseReceipt(finance, r.id, "Clawback");
+    expect(await net(m.member.id)).toBe(-5_000_00n);
+    const entries = await db.commissionEntry.findMany({ where: { memberId: m.member.id, receiptId: { not: null } }, orderBy: { createdAt: "asc" } });
+    expect(entries.map((e) => [e.amountCents, e.status])).toEqual([[5_000_00n, "PAID"], [-5_000_00n, "CLEARED"]]);
+    await approveCommissions(finance, [entries[1]!.id]);
+    expect((await previewPayouts(finance)).skipped.find((s) => s.memberNumber === m.member.memberNumber)?.reason).toMatch(/owed to the company/);
+    await booksBalance();
+  });
+  it("releases entries when a batch is canceled", async () => {
+    const { m, ids } = await approved(); await verify(m);
+    const b = await createBatch(finance);
+    await cancelBatch(finance, b.id, "Wrong period");
+    expect((await db.commissionEntry.findUniqueOrThrow({ where: { id: ids[0]! } })).payoutItemId).toBeNull();
+  });
+  it("supports disputes without letting members see each other's records", async () => {
+    const { m, ids } = await approved(); const other = await member();
+    await expect(openDispute(other.actor, ids[0]!, "This is not right")).rejects.toEqual(code("NOT_FOUND"));
+    await openDispute(m.actor, ids[0]!, "The rate looks wrong");
+    await verify(m);
+    expect((await previewPayouts(finance)).payable.some((p) => p.memberId === m.member.id)).toBe(false);
+    const d = await db.dispute.findFirstOrThrow({ where: { commissionEntryId: ids[0]! } });
+    await resolveDispute(finance, d.id, "Rate confirmed");
+    expect((await db.commissionEntry.findUniqueOrThrow({ where: { id: ids[0]! } })).status).toBe("APPROVED");
+    expect((await memberCommissions(other.actor, 1)).total).toBe(0);
+    await expect(listCommissions(m.actor, { page: 1 })).rejects.toEqual(code("FORBIDDEN"));
+    await expect(clearReceipt((await client()).actor, ids[0]!)).rejects.toEqual(code("FORBIDDEN"));
+  });
+});
+
+describe("compensation plans", () => {
+  it("simulates without writing, versions immutably, and blocks unlawful designs from production", async () => {
+    const v1 = await db.compensationPlanVersion.findFirstOrThrow({ where: { status: "SANDBOX_ACTIVE" }, include: { rules: true } });
+    const before = await db.journalEntry.count();
+    const sim = await simulate(finance, { planVersionId: v1.id, productCode: "MCA", principalCents: 100_000_00n, collectedCents: 10_000_00n, tiers: ["BASIC", "AGENCY"], recruits: 4 });
+    expect(sim.result.lines.map((l) => l.amountCents)).toEqual([2_000_00n, 150_00n]);
+    expect(sim.subscriptionScenarioCents).toBe(80_00n);
+    expect(await db.journalEntry.count()).toBe(before);
+    const mortgage = await simulate(finance, { planVersionId: v1.id, productCode: "HOME_PURCHASE", principalCents: 1n, collectedCents: 1n, tiers: ["AGENCY"], recruits: 0 });
+    expect(mortgage.result.ok).toBe(false);
+
+    const v = await createVersion(finance, v1.id, { label: "Test", overrideBasis: "COLLECTED_FEE", maxDepth: 2, minRetentionBps: 2500, reserveBps: 100, rates: [{ kind: "DIRECT", tier: "BASIC", level: 0, rateBps: 2100, capCents: null }, { kind: "OVERRIDE", tier: "AGENCY", level: 2, rateBps: 10, capCents: 100n }] });
+    expect(await db.compensationRule.count({ where: { planVersionId: v.id } })).toBe(v1.rules.length + 1);
+    const admin = await staff("SUPERADMIN");
+    await expect(approveForProduction(admin, v.id, "Counsel memo 2026-12-01")).rejects.toThrow(/paid subscription; It pays for recruiting/);
+    const alt = await db.compensationPlanVersion.findFirstOrThrow({ where: { plan: { code: "PRODUCTION_RANK" } } });
+    await expect(approveForProduction(admin, alt.id, "Counsel memo 2026-12-01")).rejects.toEqual(code("LAUNCH_GATE"));
+    await expect(activateInSandbox(finance, v1.id)).rejects.toEqual(code("CONFLICT"));
+  });
+});
