@@ -4,11 +4,12 @@ import type { CommissionStatus, SubmissionStatus } from "@/generated/prisma/enum
 import { db, serializable, type Tx } from "@/lib/db";
 import { AppError, blocked, conflict, notFound } from "@/lib/errors";
 import { sum } from "@/lib/money";
-import type { AttributionSnapshot } from "../attribution";
+import { subscriptionTier, type AttributionSnapshot } from "../attribution";
+import { fundedVolume, thresholdsOf } from "../partners/ranks";
 import { audit, pageArgs } from "../audit";
 import { requireMember, requirePermission, type Actor } from "../actor";
 import { evaluateCompliance } from "../compliance";
-import { calculate, type CalculationResult, type PlanTerms } from "../compensation/engine";
+import { calculate, tierFor, type CalculationResult, type PlanTerms } from "../compensation/engine";
 import { post, reverse } from "./journal";
 
 const ESTIMATES: CommissionStatus[] = ["ESTIMATED", "AWAITING_FUNDING", "AWAITING_RECEIPT"];
@@ -30,9 +31,22 @@ async function runEngine(tx: Tx, s: SubmissionContext, collectedCents: bigint, p
   if (!plan) return { result: null, reason: "NO_PLAN" };
   const result = calculate({
     plan: termsOf(plan), productId: s.productId, compensationAllowed: s.product.referralCompAllowed && !s.product.residentialMortgage, collectedCents, principalCents,
-    participants: snap.members.map((m) => ({ memberId: m.memberId, level: m.level, tier: plan.tierSource === "PRODUCTION_RANK" ? m.productionRank : m.subscriptionTier })),
+    participants: snap.members.map((m) => ({ memberId: m.memberId, level: m.level, tier: tierFor(plan.tierSource, plan.rules, s.productId, m) })),
   });
   return { result, plan };
+}
+
+/** What a member would earn on an application submitted today, and what the next level needs. */
+export async function memberRate(actor: Actor) {
+  const memberId = requireMember(actor);
+  const plan = await db.compensationPlanVersion.findFirst({ where: { status: { in: ["SANDBOX_ACTIVE", "APPROVED"] } }, orderBy: { createdAt: "desc" }, include: { rules: true } });
+  if (!plan) return null;
+  const [volume, plan0] = await Promise.all([fundedVolume(db, memberId), subscriptionTier(db, memberId)]);
+  const levels = thresholdsOf(plan), rank = levels.findLast((l) => volume >= BigInt(l.volumeCents))?.rank ?? "STARTER";
+  const rate = (tier: string) => plan.rules.find((r) => r.kind === "DIRECT" && r.level === 0 && r.tier === tier && !r.productId)?.rateBps ?? 0;
+  const tier = tierFor(plan.tierSource, plan.rules, "", { level: 0, subscriptionTier: plan0, productionRank: rank }), rateBps = rate(tier);
+  const next = plan.tierSource === "SUBSCRIPTION" ? undefined : levels.find((l) => BigInt(l.volumeCents) > volume && rate(l.rank) > rateBps);
+  return { rateBps, volume, fromResults: plan.tierSource !== "SUBSCRIPTION" && tier === rank, next: next && { rateBps: rate(next.rank), volumeCents: BigInt(next.volumeCents) } };
 }
 
 /** Informational rows shown before cash arrives. They have no journal entry and can never be approved. */

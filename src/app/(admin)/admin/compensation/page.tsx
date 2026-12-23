@@ -5,7 +5,8 @@ import { publicError } from "@/server/action";
 import { formatDay, label, one, type Query } from "@/lib/format";
 import { formatBps, formatCents, parseCents } from "@/lib/money";
 import { can } from "@/server/actor";
-import { listPlanVersions, productionObjections, simulate } from "@/server/compensation/service";
+import { listPlanVersions, productionCautions, productionObjections, simulate } from "@/server/compensation/service";
+import { thresholdsOf } from "@/server/partners/ranks";
 import { productOptions } from "@/server/report-filter";
 import { staffPage } from "@/server/session";
 
@@ -39,11 +40,12 @@ export default async function Compensation({ searchParams }: { searchParams: Pro
       </Section>
       <Section title="Plan versions" lead="Versions never change after they are saved. Applications keep the version they were submitted under.">
         <div className="grid gap-3">{versions.map((v) => {
-          const objections = productionObjections(v), rates = v.rules.filter((r) => ["DIRECT", "OVERRIDE"].includes(r.kind) && !r.productId);
+          const objections = productionObjections(v), levels = thresholdsOf(v).slice(1), rates = v.rules.filter((r) => ["DIRECT", "OVERRIDE"].includes(r.kind) && !r.productId);
           return (
             <More key={v.id} summary={`${v.plan.name} v${v.version}: ${v.label} (${label(v.status).toLowerCase()})`}>
-              <p className="mb-4"><Badge status={v.status} /> Overrides are based on the {v.overrideBasis === "COLLECTED_FEE" ? "fee we collect" : "funded amount"}, up to {v.maxDepth} {v.maxDepth === 1 ? "level" : "levels"}. We keep at least {formatBps(v.minRetentionBps)}, plus a {formatBps(v.reserveBps)} reserve. Tiers come from {v.tierSource === "SUBSCRIPTION" ? "the software plan" : "production"}. Saved {formatDay(v.createdAt)}.</p>
+              <p className="mb-4"><Badge status={v.status} /> Overrides are based on the {v.overrideBasis === "COLLECTED_FEE" ? "fee we collect" : "funded amount"}, up to {v.maxDepth} {v.maxDepth === 1 ? "level" : "levels"}. We keep at least {formatBps(v.minRetentionBps)}, plus a {formatBps(v.reserveBps)} reserve. Rates come from {v.tierSource === "SUBSCRIPTION" ? "the software plan" : v.tierSource === "COMBINED" ? "the software plan or funded results, whichever is higher" : "funded results"}.{levels.length > 0 && ` Levels over 12 months: ${levels.map((l) => `${label(l.rank)} at ${formatCents(BigInt(l.volumeCents))}`).join(", ")}.`} Saved {formatDay(v.createdAt)}.</p>
               {objections.length > 0 && <Note tone="warn" title="Can never be used in production">{objections.join(". ")}.</Note>}
+              {!objections.length && productionCautions(v).map((c) => <Note key={c} tone="warn" title="Before production">{c}.</Note>)}
               <Table caption="Rates" head={["Rule", "Tier", "Level", "Rate", "Cap"]} right={[3, 4]} empty="No rates." rows={v.rules.filter((r) => r.kind !== "PROHIBIT").map((r) => ({ key: r.id, cells: [r.kind === "SUBSCRIPTION_REFERRAL" ? "Recruiting (simulator only)" : label(r.kind), label(r.tier), r.level || "–", r.kind === "SUBSCRIPTION_REFERRAL" ? `${formatCents(r.fixedCents)} each` : formatBps(r.rateBps), r.capCents === null ? "–" : formatCents(r.capCents)] }))} />
               <div className="mt-5 grid gap-4">
                 {manage && v.status === "DRAFT" && <Form action={sandboxAction} hidden={{ id: v.id }} submit="Use in the sandbox" tone="quiet" small confirm="Use this version for new sandbox applications?" />}
@@ -51,6 +53,7 @@ export default async function Compensation({ searchParams }: { searchParams: Pro
                 {manage && <details><summary className="link">Copy into a new version</summary><Form action={newPlanVersion} hidden={{ fromId: v.id }} submit="Save draft" className="mt-4 grid gap-4">
                   <div className="grid items-end gap-4 sm:grid-cols-3"><Field name="label" label="Version name" /><Field name="overrideBasis" label="Overrides based on" options={[{ value: "COLLECTED_FEE", label: "Fee we collect" }, { value: "FUNDED_PRINCIPAL", label: "Funded amount" }]} defaultValue={v.overrideBasis} /><Field name="maxDepth" label="Sponsor levels" type="number" defaultValue={v.maxDepth} /><Field name="minRetention" label="Minimum we keep, %" defaultValue={pct(v.minRetentionBps)} /><Field name="reserve" label="Reserve, %" defaultValue={pct(v.reserveBps)} /></div>
                   {rates.map((r) => <div key={r.id} className="grid grid-cols-2 gap-4 sm:grid-cols-3"><Field name={`rate:${r.kind}:${r.tier}:${r.level}`} label={`${label(r.kind)}, ${label(r.tier)}${r.level ? `, level ${r.level}` : ""}, %`} defaultValue={pct(r.rateBps)} /><Field name={`cap:${r.kind}:${r.tier}:${r.level}`} label="Cap, $" required={false} defaultValue={r.capCents === null ? "" : formatCents(r.capCents)} /></div>)}
+                  {levels.length > 0 && <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">{levels.map((l) => <Field key={l.rank} name={`threshold:${l.rank}`} label={`${label(l.rank)}: funded in 12 months, $`} defaultValue={formatCents(BigInt(l.volumeCents))} />)}</div>}
                 </Form></details>}
               </div>
             </More>

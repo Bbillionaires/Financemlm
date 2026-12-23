@@ -74,7 +74,8 @@ export const checkPayee = action(async (a, f) => { await verifyPayee(a, f.id("me
 const RATE = /^rate:(DIRECT|OVERRIDE):([A-Z_]+):(\d)$/;
 export const newPlanVersion = action(async (a, f) => {
   const rates = Object.keys(f.record()).flatMap((k) => { const m = RATE.exec(k); return m && f.opt(k) ? [{ kind: m[1]!, tier: m[2]!, level: Number(m[3]), rateBps: f.bps(k), capCents: f.optCents(`cap:${m[1]}:${m[2]}:${m[3]}`) }] : []; });
-  const v = await createVersion(a, f.id("fromId"), { label: f.str("label", 120), overrideBasis: f.oneOf("overrideBasis", ["COLLECTED_FEE", "FUNDED_PRINCIPAL"]), maxDepth: f.int("maxDepth", 0, 5), minRetentionBps: f.bps("minRetention"), reserveBps: f.bps("reserve"), rates });
+  const thresholds = Object.keys(f.record()).flatMap((k) => { const m = /^threshold:([A-Z_]+)$/.exec(k); return m ? [{ rank: m[1]!, volumeCents: Number(f.cents(k)) }] : []; });
+  const v = await createVersion(a, f.id("fromId"), { label: f.str("label", 120), overrideBasis: f.oneOf("overrideBasis", ["COLLECTED_FEE", "FUNDED_PRINCIPAL"]), maxDepth: f.int("maxDepth", 0, 5), minRetentionBps: f.bps("minRetention"), reserveBps: f.bps("reserve"), rates, thresholds });
   return `Version ${v.version} saved as a draft.`;
 });
 export const useInSandbox = action(async (a, f) => { await activateInSandbox(a, f.id("id")); return "This version now applies to new sandbox applications."; });

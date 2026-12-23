@@ -3,6 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { openToken, sealToken } from "@/lib/crypto";
 import { db, serializable, type Tx } from "@/lib/db";
 import { AppError, forbidden, notFound } from "@/lib/errors";
+import { refreshProductionRank } from "./partners/ranks";
 import { audit } from "./audit";
 import { canActForClient, type Actor } from "./actor";
 import { ancestryAt } from "./members";
@@ -77,7 +78,7 @@ export async function buildSnapshot(tx: Tx, clientId: string): Promise<{ memberI
     const chain = [{ memberId: open.memberId!, level: 0 }, ...(await ancestryAt(tx, open.memberId!, now))];
     for (const step of chain) {
       const m = await tx.member.findUniqueOrThrow({ where: { id: step.memberId } });
-      snapshot.members.push({ ...step, memberNumber: m.memberNumber, productionRank: m.productionRank, subscriptionTier: await subscriptionTier(tx, m.id) });
+      snapshot.members.push({ ...step, memberNumber: m.memberNumber, productionRank: (await refreshProductionRank(tx, m.id)) ?? m.productionRank, subscriptionTier: await subscriptionTier(tx, m.id) });
     }
   }
   return { memberId: snapshot.memberId, snapshot: snapshot as unknown as Prisma.InputJsonObject };

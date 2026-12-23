@@ -26,6 +26,17 @@ function findRule(rules: Rule[], kind: string, tier: string, level: number, prod
   return matches.find((r) => r.productId === productId) ?? matches.find((r) => r.productId === null);
 }
 
+/**
+ * The tier that sets one person's rate, from facts frozen at submission. In a combined plan the direct member gets
+ * whichever is higher, their software plan's rate or the rate their results earned. Sponsors use their plan only.
+ */
+export function tierFor(source: string, rules: Rule[], productId: string, m: { level: number; subscriptionTier: string; productionRank: string }): string {
+  if (source === "PRODUCTION_RANK") return m.productionRank;
+  if (source !== "COMBINED" || m.level > 0) return m.subscriptionTier;
+  const rate = (tier: string) => findRule(rules, "DIRECT", tier, 0, productId)?.rateBps ?? -1;
+  return rate(m.productionRank) > rate(m.subscriptionTier) ? m.productionRank : m.subscriptionTier;
+}
+
 export function calculate(input: CalculationInput): CalculationResult {
   const { plan, productId } = input;
   const collected = input.collectedCents > 0n ? input.collectedCents : 0n;

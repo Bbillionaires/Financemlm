@@ -4,6 +4,7 @@ import { AppError, blocked, conflict, forbidden, notFound } from "@/lib/errors";
 import { audit } from "../audit";
 import { requirePermission, type Actor } from "../actor";
 import { termsOf } from "../finance/commissions";
+import { thresholdsOf, type Threshold } from "../partners/ranks";
 import { calculate, simulateSubscriptionReferral } from "./engine";
 
 export async function listPlanVersions(actor: Actor) {
@@ -27,7 +28,7 @@ export async function simulate(actor: Actor, input: { planVersionId: string; pro
   return { plan, product, result, subscriptionScenarioCents: tiers[1] ? simulateSubscriptionReferral(plan.rules, tiers[1], input.recruits) : 0n };
 }
 
-export type VersionInput = { label: string; overrideBasis: "COLLECTED_FEE" | "FUNDED_PRINCIPAL"; maxDepth: number; minRetentionBps: number; reserveBps: number; rates: { kind: string; tier: string; level: number; rateBps: number; capCents: bigint | null }[] };
+export type VersionInput = { label: string; overrideBasis: "COLLECTED_FEE" | "FUNDED_PRINCIPAL"; maxDepth: number; minRetentionBps: number; reserveBps: number; rates: { kind: string; tier: string; level: number; rateBps: number; capCents: bigint | null }[]; thresholds?: Threshold[] };
 
 /** Versions are never edited after creation, so any past calculation can be explained. */
 export async function createVersion(actor: Actor, fromId: string, input: VersionInput) {
@@ -38,6 +39,9 @@ export async function createVersion(actor: Actor, fromId: string, input: Version
   return serializable(async (tx) => {
     const from = await tx.compensationPlanVersion.findUnique({ where: { id: fromId }, include: { rules: true } });
     if (!from) throw notFound("Plan version");
+    // Only the amounts can change. The lowest level always starts at zero, so everyone has one.
+    const thresholds = thresholdsOf(from).map((t, i) => (i === 0 ? t : (input.thresholds?.find((x) => x.rank === t.rank) ?? t)));
+    if (thresholds.some((t, i) => i > 0 && t.volumeCents <= thresholds[i - 1]!.volumeCents)) throw new AppError("Each level must need more funding than the one before it.");
     const last = await tx.compensationPlanVersion.aggregate({ where: { planId: from.planId }, _max: { version: true } });
     const rateOf = (r: (typeof from.rules)[number]) => input.rates.find((x) => x.kind === r.kind && x.tier === r.tier && x.level === r.level);
     const kept = from.rules.map((r) => ({ kind: r.kind, tier: r.tier, level: r.level, productId: r.productId, fixedCents: r.fixedCents, rateBps: rateOf(r)?.rateBps ?? r.rateBps, capCents: rateOf(r) ? rateOf(r)!.capCents : r.capCents }));
@@ -45,7 +49,7 @@ export async function createVersion(actor: Actor, fromId: string, input: Version
     const v = await tx.compensationPlanVersion.create({
       data: {
         planId: from.planId, version: (last._max.version ?? 0) + 1, label: input.label.trim(), tierSource: from.tierSource, overrideBasis: input.overrideBasis, maxDepth: input.maxDepth,
-        minRetentionBps: input.minRetentionBps, reserveBps: input.reserveBps, rankThresholds: from.rankThresholds ?? [], rules: { create: [...kept, ...added] },
+        minRetentionBps: input.minRetentionBps, reserveBps: input.reserveBps, rankThresholds: thresholds, rules: { create: [...kept, ...added] },
       },
     });
     await audit(tx, actor, "compensation.version_created", "CompensationPlanVersion", v.id, { version: v.version });
@@ -65,6 +69,10 @@ export async function activateInSandbox(actor: Actor, id: string) {
     await audit(tx, actor, "compensation.sandbox_activated", "CompensationPlanVersion", id);
   });
 }
+
+/** What counsel's written approval must address before the approval step makes sense. */
+export const productionCautions = (v: { tierSource: string }) =>
+  v.tierSource === "COMBINED" ? ["Members can pay for a higher rate. Counsel's written approval must cover that, for named states and products"] : [];
 
 /** Reasons a version can never be a production plan, whoever signs it. */
 export function productionObjections(v: { tierSource: string; rules: { kind: string }[] }): string[] {

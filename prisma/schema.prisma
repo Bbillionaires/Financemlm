@@ -1017,7 +1017,7 @@ model CompensationPlanVersion {
   label           String
   /// DRAFT: editable, simulator only. SANDBOX_ACTIVE: used for sandbox receipts. APPROVED: counsel approved. RETIRED.
   status          String             @default("DRAFT")
-  tierSource      String // SUBSCRIPTION | PRODUCTION_RANK
+  tierSource      String // SUBSCRIPTION | PRODUCTION_RANK | COMBINED
   overrideBasis   String // COLLECTED_FEE | FUNDED_PRINCIPAL
   maxDepth        Int                @default(1)
   minRetentionBps Int

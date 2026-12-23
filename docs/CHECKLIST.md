@@ -29,6 +29,7 @@
 - [ ] Real partner APIs (none is authorized)
 
 **5. Finance**
+- [x] Combined commission plan: 10% free start, higher rates by results or paid package, "Your rate" for members
 - [x] Versioned plans, simulator, balanced append-only journal, blocked-margin queue
 - [x] CSV and Excel statement import, clearing, reversal, disputes, member statements
 - [x] Two-person payouts, CSV for the bank, bank confirmation

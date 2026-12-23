@@ -11,7 +11,8 @@ Every value below is provisional. "Where" says where to change it.
 | Sponsor override: on the funded amount or on our fee | Our fee. The funded-amount version is a draft | Rules and simulator |
 | Levels of sponsors that can be paid | One | Rules and simulator |
 | Least we keep of each fee | 20% of the fee, plus any reserve | Rules and simulator |
-| Free participants' share | 0% under the owner-proposed plan | Rules and simulator |
+| Commission model | **Combined plan**, chosen by the owner in December 2026. Free members start at 10%, then get 35% at $250,000 and 50% at $1,000,000 funded in 12 months. Basic, Professional and Agency pay 20%, 35% and 50%. The higher rate applies. Only paid packages earn a share of a recruit's deals | Rules and simulator |
+| Funding levels for 35% and 50% | $250,000 and $1,000,000 are placeholders | Rules and simulator |
 | Package prices | $29.99, $59.99 and $99.99, unpublished drafts | Memberships |
 | How long a referral click counts | 30 days, and the last member's link wins | Settings |
 | How long a customer stays credited to a member | 365 days | Settings |
@@ -23,7 +24,9 @@ Every value below is provisional. "Where" says where to change it.
 
 ## Counsel must decide
 
-- Whether members can be paid at all, in which states, for which products, and under which plan version. A plan whose earning rates depend on a paid subscription, or that pays for recruiting, **cannot be approved for production here**. "Production-based ranks" is saved as the alternative.
+- The owner reports that counsel approved the model verbally (December 2026). Nothing about it has been entered in the app. Production still needs the written reference, with states and products, and the signed compensation launch gate.
+- A plan where only a paid package sets the rate, or that pays for recruiting, cannot be approved for production here. The combined plan can, through the steps above. "Production-based ranks" is saved as an alternative.
+- The draft member agreement and membership page do not describe these rates yet. Update them with counsel before launch.
 - All agreement, privacy and disclosure texts. The current ones are marked as drafts.
 - Whether the owner's David Allen Capital account can receive files that come from other members.
 

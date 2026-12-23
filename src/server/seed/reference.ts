@@ -119,20 +119,39 @@ export async function seedReference() {
     where: { code: "PRODUCTION_RANK" }, update: {},
     create: { code: "PRODUCTION_RANK", name: "Production-based ranks", description: "Free to join. Rank comes only from funded volume by genuine outside customers. No recruitment or subscription payments. Still needs counsel approval." },
   });
+  const both = await db.compensationPlan.upsert({
+    where: { code: "COMBINED" }, update: {},
+    create: { code: "COMBINED", name: "Combined plan", description: "The owner's current model. Free members start at 10% and earn higher rates from funded results. Paid packages set the rate directly. The higher one applies. Recruiting is never paid." },
+  });
+  const levels = [{ rank: "STARTER", volumeCents: 0 }, { rank: "PRODUCER", volumeCents: 250_000_00 }, { rank: "LEADER", volumeCents: 1_000_000_00 }];
   const versions = [
-    { planId: owner.id, version: 1, label: "Basic 20%, override on collected fee", status: "SANDBOX_ACTIVE", tierSource: "SUBSCRIPTION", overrideBasis: "COLLECTED_FEE", rules: ownerRules(2000) },
+    { planId: owner.id, version: 1, label: "Basic 20%, override on collected fee", status: "DRAFT", tierSource: "SUBSCRIPTION", overrideBasis: "COLLECTED_FEE", rules: ownerRules(2000) },
     { planId: owner.id, version: 2, label: "Basic 25% alternative", status: "DRAFT", tierSource: "SUBSCRIPTION", overrideBasis: "COLLECTED_FEE", rules: ownerRules(2500) },
     { planId: owner.id, version: 3, label: "Basic 20%, override on funded principal", status: "DRAFT", tierSource: "SUBSCRIPTION", overrideBasis: "FUNDED_PRINCIPAL", rules: ownerRules(2000) },
     {
       planId: alt.id, version: 1, label: "Production ranks, no overrides", status: "DRAFT", tierSource: "PRODUCTION_RANK", overrideBasis: "COLLECTED_FEE", maxDepth: 0,
-      rankThresholds: [{ rank: "STARTER", volumeCents: 0 }, { rank: "PRODUCER", volumeCents: 250_000_00 }, { rank: "LEADER", volumeCents: 1_000_000_00 }],
+      rankThresholds: levels,
       rules: [["STARTER", 2000], ["PRODUCER", 3500], ["LEADER", 5000]].map(([tier, rateBps]) => ({ kind: "DIRECT", tier: tier as string, level: 0, rateBps: rateBps as number })),
     },
+    {
+      planId: both.id, version: 1, label: "Free from 10%, or a paid package", status: "DRAFT", tierSource: "COMBINED", overrideBasis: "COLLECTED_FEE", rankThresholds: levels,
+      rules: [
+        ...ownerRules(2000).filter((r) => r.kind !== "SUBSCRIPTION_REFERRAL" && r.tier !== "FREE"),
+        ...[["FREE", 1000], ["PRODUCER", 3500], ["LEADER", 5000]].map(([tier, rateBps]) => ({ kind: "DIRECT", tier: tier as string, level: 0, rateBps: rateBps as number })),
+      ],
+    },
   ];
+  const isNew = !(await db.compensationPlanVersion.findUnique({ where: { planId_version: { planId: both.id, version: 1 } } }));
   for (const { rules, ...v } of versions) {
     const exists = await db.compensationPlanVersion.findUnique({ where: { planId_version: { planId: v.planId, version: v.version } } });
     if (!exists) await db.compensationPlanVersion.create({ data: { ...v, minRetentionBps: 2000, rules: { create: rules } } });
   }
+
+  // The owner chose the combined model, so it takes over once. The earlier sandbox plan becomes a draft and can be chosen again.
+  if (isNew && !(await db.compensationPlanVersion.count({ where: { status: "APPROVED" } }))) await db.$transaction([
+    db.compensationPlanVersion.updateMany({ where: { status: "SANDBOX_ACTIVE" }, data: { status: "DRAFT" } }),
+    db.compensationPlanVersion.update({ where: { planId_version: { planId: both.id, version: 1 } }, data: { status: "SANDBOX_ACTIVE" } }),
+  ]);
 
   await db.paymentProviderAccount.upsert({
     where: { provider_environment: { provider: "DEMO", environment: "demo" } }, update: {},

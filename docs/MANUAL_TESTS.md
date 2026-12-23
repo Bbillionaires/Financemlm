@@ -36,6 +36,12 @@ Start the site and the worker with demo data ([README](../README.md)). Use made-
 5. Approve as finance. You cannot approve twice, or download the file yet. Approve as `admin@demo.test`, then download it and record a bank confirmation.
 6. In **Reconcile**, reverse the receipt. Both members now owe the money back from their next balance.
 
+## Rates
+
+1. As `free@demo.test`, open **Commissions**. "Your rate" shows 10% and what the next level needs.
+2. As `basic@demo.test`, it shows 20%. As `agency@demo.test`, 50%.
+3. As `finance@demo.test`, open **Rules and simulator** and simulate the combined plan: $100,000 funded, $10,000 fee, tier Free. The member gets $1,000.
+
 ## E. Rules that must hold
 
 | Try | Expected |

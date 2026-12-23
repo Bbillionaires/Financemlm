@@ -49,3 +49,23 @@ test.describe("exports", () => {
     expect((await request.post("/api/exports/report", { form, headers: { origin: "http://localhost:3100" } })).status()).toBe(200);
   });
 });
+
+test("members see their own rate, and the combined plan calculates it", async ({ browser }) => {
+  const member = await (await browser.newContext({ storageState: ".data/e2e-auth/agency.json" })).newPage();
+  await member.goto("/member/commissions");
+  await expect(member.getByRole("heading", { name: "Your rate" }).locator("xpath=ancestor::section[1]")).toContainText("50%");
+  const staff = await (await browser.newContext({ storageState: ".data/e2e-auth/finance.json" })).newPage();
+  await staff.goto("/admin/compensation");
+  await staff.getByLabel("Plan version").selectOption({ label: "Combined plan v1" });
+  await staff.locator('select[name=product]').selectOption({ index: 1 });
+  await staff.getByLabel("Funded amount").fill("100000");
+  await staff.getByLabel("Fee collected").fill("10000");
+  await staff.getByLabel("Direct member's tier").selectOption("FREE");
+  await staff.getByRole("button", { name: "Calculate" }).click();
+  await expect(staff.getByRole("row").filter({ hasText: "Direct member" })).toContainText("$1,000.00");
+  if (process.env.SHOTS) {
+    await staff.locator("summary", { hasText: "Combined plan v1" }).click();
+    await staff.screenshot({ path: `${process.env.SHOTS}/plan.png`, fullPage: true });
+    await member.screenshot({ path: `${process.env.SHOTS}/rate.png` });
+  }
+});

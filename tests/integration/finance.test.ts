@@ -5,7 +5,7 @@ import { toCsv, toXlsx } from "@/lib/tabular";
 import type { Actor } from "@/server/actor";
 import { activateInSandbox, approveForProduction, createVersion, simulate } from "@/server/compensation/service";
 import { revokePolicy } from "@/server/compliance";
-import { accrue, approveCommissions, listCommissions, memberCommissions, openDispute, recheckHold, resolveDispute, resolveException } from "@/server/finance/commissions";
+import { accrue, approveCommissions, listCommissions, memberCommissions, memberRate, openDispute, recheckHold, resolveDispute, resolveException } from "@/server/finance/commissions";
 import { payableBalance, post } from "@/server/finance/journal";
 import { approveBatch, cancelBatch, confirmBatchPaid, createBatch, exportBatch, previewPayouts, startPayeeOnboarding, verifyPayee } from "@/server/finance/payouts";
 import { clearReceipt, commitStatement, matchReceipt, previewStatement, reverseReceipt, type StatementRow } from "@/server/finance/receipts";
@@ -224,7 +224,7 @@ describe("payouts", () => {
 
 describe("compensation plans", () => {
   it("simulates without writing, versions immutably, and blocks unlawful designs from production", async () => {
-    const v1 = await db.compensationPlanVersion.findFirstOrThrow({ where: { status: "SANDBOX_ACTIVE" }, include: { rules: true } });
+    const v1 = await db.compensationPlanVersion.findFirstOrThrow({ where: { plan: { code: "OWNER_PROPOSED" }, version: 1 }, include: { rules: true } });
     const before = await db.journalEntry.count();
     const sim = await simulate(finance, { planVersionId: v1.id, productCode: "MCA", principalCents: 100_000_00n, collectedCents: 10_000_00n, tiers: ["BASIC", "AGENCY"], recruits: 4 });
     expect(sim.result.lines.map((l) => l.amountCents)).toEqual([2_000_00n, 150_00n]);
@@ -239,6 +239,50 @@ describe("compensation plans", () => {
     await expect(approveForProduction(admin, v.id, "Counsel memo 2026-12-01")).rejects.toThrow(/paid subscription; It pays for recruiting/);
     const alt = await db.compensationPlanVersion.findFirstOrThrow({ where: { plan: { code: "PRODUCTION_RANK" } } });
     await expect(approveForProduction(admin, alt.id, "Counsel memo 2026-12-01")).rejects.toEqual(code("LAUNCH_GATE"));
-    await expect(activateInSandbox(finance, v1.id)).rejects.toEqual(code("CONFLICT"));
+    const active = await db.compensationPlanVersion.findFirstOrThrow({ where: { status: "SANDBOX_ACTIVE" } });
+    await expect(activateInSandbox(finance, active.id)).rejects.toEqual(code("CONFLICT"));
+  });
+});
+
+describe("combined plan", () => {
+  const combined = () => db.compensationPlanVersion.findFirstOrThrow({ where: { plan: { code: "COMBINED" }, version: 1 } });
+  const estimate = async (submissionId: string, memberId: string) => (await db.commissionEntry.findFirstOrThrow({ where: { submissionId, memberId, status: "AWAITING_RECEIPT" } })).rateBps;
+
+  it("is the plan in use: free members start at 10% and move up only with results, for later applications", async () => {
+    expect((await combined()).status).toBe("SANDBOX_ACTIVE");
+    const m = await member();
+    expect(await memberRate(m.actor)).toMatchObject({ rateBps: 1000, next: { rateBps: 3500, volumeCents: 250_000_00n } });
+    const first = await funded({ memberId: m.member.id, principal: 249_999_99n });
+    expect(await estimate(first.submission.id, m.member.id)).toBe(1000);
+    expect((await memberRate(m.actor))!.rateBps).toBe(1000);
+    const second = await funded({ memberId: m.member.id, principal: 20_000_00n });
+    expect(await estimate(second.submission.id, m.member.id)).toBe(1000);
+    expect(await memberRate(m.actor)).toMatchObject({ rateBps: 3500, fromResults: true, next: { rateBps: 5000 } });
+    const third = await funded({ memberId: m.member.id });
+    expect(await estimate(third.submission.id, m.member.id)).toBe(3500);
+    // Funding older than twelve months stops counting, even when nothing new is funded.
+    await db.funding.updateMany({ where: { id: { in: [first.funding.id, second.funding.id, third.funding.id] } }, data: { fundedOn: new Date(Date.now() - 370 * 86_400_000) } });
+    expect(await estimate((await funded({ memberId: m.member.id })).submission.id, m.member.id)).toBe(1000);
+  });
+
+  it("gives a paying member the higher of the two, and gives free sponsors no share", async () => {
+    const free = await member(), basic = await member({ plan: "BASIC", sponsorId: free.member.id });
+    const a = await funded({ memberId: basic.member.id, principal: 300_000_00n });
+    expect(await estimate(a.submission.id, basic.member.id)).toBe(2000);
+    expect(await db.commissionEntry.count({ where: { memberId: free.member.id } })).toBe(0);
+    expect(await estimate((await funded({ memberId: basic.member.id })).submission.id, basic.member.id)).toBe(3500);
+    const agency = await member({ plan: "AGENCY" });
+    await funded({ memberId: agency.member.id, principal: 300_000_00n });
+    expect(await memberRate(agency.actor)).toMatchObject({ rateBps: 5000, fromResults: false, next: undefined });
+  });
+
+  it("lets staff change the funding levels, in order, and still needs the launch gate", async () => {
+    const v = await combined(), base = { label: "Levels", overrideBasis: "COLLECTED_FEE" as const, maxDepth: 1, minRetentionBps: 2000, reserveBps: 0, rates: [] };
+    const next = await createVersion(finance, v.id, { ...base, thresholds: [{ rank: "PRODUCER", volumeCents: 100_000_00 }, { rank: "STARTER", volumeCents: 5 }] });
+    expect(next.rankThresholds).toEqual([{ rank: "STARTER", volumeCents: 0 }, { rank: "PRODUCER", volumeCents: 100_000_00 }, { rank: "LEADER", volumeCents: 1_000_000_00 }]);
+    expect(next.tierSource).toBe("COMBINED");
+    await expect(createVersion(finance, v.id, { ...base, thresholds: [{ rank: "PRODUCER", volumeCents: 2_000_000_00 }] })).rejects.toThrow(/more funding/);
+    expect(await db.compensationRule.count({ where: { planVersionId: v.id, kind: "SUBSCRIPTION_REFERRAL" } })).toBe(0);
+    await expect(approveForProduction(await staff("SUPERADMIN"), v.id, "Counsel memo 2026-12-01")).rejects.toEqual(code("LAUNCH_GATE"));
   });
 });
