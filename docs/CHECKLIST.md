@@ -19,7 +19,8 @@
 **3. Documents**
 - [x] Several files at once, versions, reuse across applications, requests, reminders, review
 - [x] Files checked by content, locked until scanned, opened only through checked and logged links
-- [~] AWS S3, ClamAV and SES: written, tested only with stand-ins
+- [x] ClamAV and S3-compatible storage (Railway buckets), checked on staging with a clean file, a restricted file and the EICAR test virus
+- [~] AWS S3 with KMS, and SES email: written, tested only with stand-ins
 - [ ] Text extraction, multipart upload, watermark
 
 **4. Partner routing**
@@ -41,7 +42,9 @@
 - [x] All administrator pages, filters, exports without personal details, audit log
 - [x] State approvals, launch gates, integration health
 - [x] Security tests, CI on GitHub, container image, deployment guide, restore script
-- [ ] Staging deployment, error tracking, outside security test, screen-reader test
+- [x] Staging on Railway with made-up data. Checked from outside: sign-in, uploads, scans, private links, forced two-step sign-in, rate limits
+- [ ] The full journey on staging, email from staging, database backups there
+- [ ] Error tracking, outside security test, screen-reader test
 
 ## Acceptance criteria
 
@@ -62,7 +65,7 @@
 | Cancellation stops renewal and keeps earned pay | `billing.test.ts`, `finance.test.ts` |
 | Disabled partners never receive anything | `routing.test.ts` |
 | No real charges or payouts in tests | Sandbox mode refuses production processors: `forms-env-crypto.test.ts` |
-| Secrets come from the environment, with separate staging data | `env.ts` checks at start. **Staging itself does not exist yet** |
+| Secrets come from the environment, with separate staging data | `env.ts` checks at start. Staging has its own database, buckets and secrets |
 
 ## Launch gates
 

@@ -1,6 +1,6 @@
 # Integration setup
 
-**None of these has been tested against the real service.** The tests use local stand-ins. Do each step in a sandbox or staging account first, then use **Admin, Integrations, Check now**. Put every secret in the host's environment settings, never in the repository, the database or chat.
+**Only ClamAV and S3-compatible storage (Railway buckets) have been tested against the real service**, on staging. Everything else has been tested only with local stand-ins. Do each step in a sandbox or staging account first, then use **Admin, Integrations, Check now**. Put every secret in the host's environment settings, never in the repository, the database or chat.
 
 ## AWS S3 (files)
 

@@ -14,6 +14,12 @@ An estimate for a small staging or pilot site, not a quote. Prices were read fro
 
 This is within or below the $45 to $60 target. Payment fees, legal review, a security test and a domain are extra.
 
+## Staging now
+
+Staging runs on the Hobby plan ($5, including $5 of use) and Railway buckets, so it needs no AWS account. In its first hour it used about 1.8 GB of memory, 1.1 GB of it for ClamAV. At $10 per GB that is about **$18 a month plus a few dollars of processor time**. The plan's included use is shared with the workspace's other projects.
+
+## Notes
+
 - **ClamAV costs the most to run**, because it keeps its virus list in memory.
 - Set a spending alert in Railway and a budget alert in AWS. They warn, but do not stop spending.
 - Add an S3 lifecycle rule that removes unfinished uploads and old object versions after 30 days.
