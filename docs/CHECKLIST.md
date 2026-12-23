@@ -40,8 +40,7 @@
 **7. Administration**
 - [x] All administrator pages, filters, exports without personal details, audit log
 - [x] State approvals, launch gates, integration health
-- [x] Security tests, CI file, container image, deployment guide, restore script
-- [~] CI has not run on GitHub yet
+- [x] Security tests, CI on GitHub, container image, deployment guide, restore script
 - [ ] Staging deployment, error tracking, outside security test, screen-reader test
 
 ## Acceptance criteria
