@@ -204,6 +204,18 @@ describe("payouts", () => {
     expect((await previewPayouts(finance)).skipped.find((s) => s.memberNumber === m.member.memberNumber)?.reason).toMatch(/owed to the company/);
     await booksBalance();
   });
+  it("carries a balance under $200 over until it reaches the minimum", async () => {
+    const m = await member(); await verify(m);
+    const earn = async (fee: bigint) => {
+      const f = await funded({ memberId: m.member.id, principal: 20_000_00n, fee });
+      await receive(f.ref, String(fee / 100n));
+      await approveCommissions(finance, (await live(f.funding.id)).map((e) => e.id));
+    };
+    await earn(1_999_00n);
+    expect((await previewPayouts(finance)).skipped.find((s) => s.memberNumber === m.member.memberNumber)).toMatchObject({ amountCents: 199_90n, reason: "Below the minimum payout" });
+    await earn(1_00n);
+    expect((await previewPayouts(finance)).payable.find((p) => p.memberId === m.member.id)?.amountCents).toBe(200_00n);
+  });
   it("releases entries when a batch is canceled", async () => {
     const { m, ids } = await approved(); await verify(m);
     const b = await createBatch(finance);
