@@ -109,10 +109,11 @@ describe("Square adapter against recorded shapes (no network)", () => {
   it("creates a hosted checkout, links the subscription, and confirms state with Square", async () => {
     await enable("SQUARE", { SQUARE_ACCESS_TOKEN: "t", SQUARE_LOCATION_ID: "L", SQUARE_WEBHOOK_SIGNATURE_KEY: "k" });
     let remote = { id: "SQ1", status: "PENDING", plan_variation_id: "V1" } as Record<string, unknown>;
+    let created = false;
     const calls = stubApi({
       "POST /v2/catalog/object": (b) => ({ catalog_object: { id: b.includes("VARIATION") ? "V1" : "P1" } }),
       "POST /v2/online-checkout/payment-links": () => ({ payment_link: { url: "https://sandbox.square.link/u/x", order_id: "ORD1" } }),
-      "POST /v2/subscriptions/search": () => ({ subscriptions: [{ ...remote, created_at: "2026-12-02" }, { id: "OLD", status: "CANCELED", created_at: "2026-12-09" }] }),
+      "POST /v2/subscriptions/search": () => ({ subscriptions: [...(created ? [{ ...remote, created_at: "2026-12-02" }] : []), { id: "OLD", status: "CANCELED", created_at: "2026-12-09" }] }),
       "GET /v2/subscriptions/SQ1": () => ({ subscription: remote }), "POST /v2/subscriptions/SQ1/cancel": () => ({}),
       "GET /v2/orders/ORD-INV": () => ({ order: { tenders: [{ payment_id: "PAY9" }] } }), "POST /v2/refunds": () => ({}),
     });
@@ -129,6 +130,9 @@ describe("Square adapter against recorded shapes (no network)", () => {
     expect(await hook("payment.updated", payment, "e0", "wrong")).toBe("INVALID_SIGNATURE");
     // Overtakes the checkout: provider is asked to resend.
     expect(await hook("subscription.created", { subscription: remote }, "e1")).toBe("RETRY");
+    // The payment can arrive before Square has created the subscription. It must be sent again, not dropped.
+    expect(await hook("payment.updated", payment, "e2")).toBe("RETRY");
+    created = true;
     expect(await hook("payment.updated", payment, "e2")).toBe("PROCESSED");
     expect([(await sub(m.member.id)).externalId, await tier(m.member.id)]).toEqual(["SQ1", "FREE"]);
     remote = { ...remote, status: "ACTIVE", charged_through_date: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10) };

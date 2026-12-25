@@ -137,10 +137,15 @@ export async function handleWebhook(provider: BillingProvider, raw: string, head
       return "RETRY";
     }
     const externalId = event.externalId ?? (await db.subscription.findUniqueOrThrow({ where: { id: subscriptionId } })).externalId;
-    const state = event.state ?? (externalId && provider !== "DEMO" ? await adapter.retrieve(externalId) : null);
+    if (!externalId) {
+      // Paid, but the provider has not created the subscription yet. Later events name only that subscription, so the link must be made here.
+      await finish("FAILED", "Paid, waiting for the subscription");
+      return "RETRY";
+    }
+    const state = event.state ?? (provider !== "DEMO" ? await adapter.retrieve(externalId) : null);
     const e = event;
     await serializable(async (tx) => {
-      await applyEvent(tx, subscriptionId, e, state, externalId ?? null);
+      await applyEvent(tx, subscriptionId, e, state, externalId);
       await tx.paymentEvent.update({ where, data: { status: "PROCESSED", error: null, processedAt: new Date() } });
     });
     kickOutbox();
