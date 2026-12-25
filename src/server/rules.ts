@@ -9,7 +9,7 @@ import { requirePermission, type Actor } from "./actor";
 export const RULES = {
   attributionWindowDays: { schema: z.number().int().min(1).max(365), default: 30, description: "Days a referral link visit is remembered before the customer registers" },
   attributionLifetimeDays: { schema: z.number().int().min(1).max(3650), default: 365, description: "Days a registered customer's new applications stay attributed to the member" },
-  minimumPayoutCents: { schema: z.number().int().min(0).max(100_000_00), default: 50_00, description: "Smallest payable balance, in cents" },
+  minimumPayoutCents: { schema: z.number().int().min(0).max(100_000_00), default: 200_00, description: "Smallest payable balance, in cents" },
   maxUploadMb: { schema: z.number().int().min(1).max(100), default: 25, description: "Largest single upload, in megabytes" },
   documentRequestLinkDays: { schema: z.number().int().min(1).max(60), default: 14, description: "Days a secure document request link stays valid" },
   documentReminderDays: { schema: z.number().int().min(1).max(30), default: 3, description: "Days between document request reminders" },

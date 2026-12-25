@@ -31,7 +31,7 @@ const AGREEMENTS: [code: string, title: string, body: string][] = [
 ];
 
 /** Lists the rates of "Combined plan" version 1. A plan with other rates needs a new version of this text. */
-const MEMBER_AGREEMENT_V2 = `DRAFT FOR LEGAL REVIEW. The rates below are used in the sandbox only. No commission is owed until this agreement is final and referral pay is approved for the product and state.
+const memberAgreement = (payout: string) => `DRAFT FOR LEGAL REVIEW. The rates below are used in the sandbox only. No commission is owed until this agreement is final and referral pay is approved for the product and state.
 
 1. Your role
 You refer customers to us. You are not a lender or a credit adviser. Do not quote loan rates or terms, collect documents, promise approval or make earnings claims.
@@ -58,11 +58,14 @@ We keep at least 20% of each fee. If the commissions on a fee would go over that
 Residential mortgage referrals earn nothing. Neither do products or states that we have not approved for referral pay, or your own applications.
 
 7. Payment
-We pay by bank transfer after we verify your legal name and tax form, once your balance reaches the minimum payout, currently $50.
+We pay by bank transfer after we verify your legal name and tax form, once your balance reaches the minimum payout, currently ${payout}
 If a partner takes back a fee, we take back the commission on it from your balance.
 
 8. No promise of income
 Many referrals are not funded. Estimates in your account are not promises. A package is a monthly charge that you can cancel at any time. Buying one does not mean that you will earn anything.`;
+const MEMBER_AGREEMENT = memberAgreement("$200. A smaller balance stays in your account and carries over until it does.");
+/** Texts this file published before. Only these are replaced, never a version that staff wrote. */
+const OLD_MEMBER_AGREEMENTS = [AGREEMENTS.find(([code]) => code === "MEMBER_AGREEMENT")![2], memberAgreement("$50.")];
 
 const INTEGRATIONS: [code: string, name: string, category: string, capability: string, envKeys: string[], notes: string][] = [
   ["storage", "File storage", "Infrastructure", "Private object storage with signed links", ["STORAGE_PROVIDER", "S3_BUCKET", "S3_RESTRICTED_BUCKET"], "Local disk in development, AWS S3 when deployed."],
@@ -112,11 +115,16 @@ export async function seedReference() {
   for (const [code, title, body] of AGREEMENTS) {
     await db.agreement.upsert({ where: { code_version: { code, version: 1 } }, create: { code, version: 1, title, body, status: "PUBLISHED" }, update: {} });
   }
-  // Added once, and never over a version that staff wrote themselves.
-  if (!(await db.agreement.count({ where: { code: "MEMBER_AGREEMENT", version: { gt: 1 } } }))) await db.$transaction([
-    db.agreement.updateMany({ where: { code: "MEMBER_AGREEMENT", status: "PUBLISHED" }, data: { status: "RETIRED" } }),
-    db.agreement.create({ data: { code: "MEMBER_AGREEMENT", version: 2, title: "Member agreement (draft)", body: MEMBER_AGREEMENT_V2, status: "PUBLISHED" } }),
-  ]);
+  const current = await db.agreement.findFirst({ where: { code: "MEMBER_AGREEMENT", status: "PUBLISHED" }, orderBy: { version: "desc" } });
+  if (current && OLD_MEMBER_AGREEMENTS.includes(current.body)) {
+    const last = await db.agreement.aggregate({ where: { code: "MEMBER_AGREEMENT" }, _max: { version: true } });
+    await db.$transaction([
+      db.agreement.updateMany({ where: { code: "MEMBER_AGREEMENT", status: "PUBLISHED" }, data: { status: "RETIRED" } }),
+      db.agreement.create({ data: { code: "MEMBER_AGREEMENT", version: last._max.version! + 1, title: "Member agreement (draft)", body: MEMBER_AGREEMENT, status: "PUBLISHED" } }),
+      // The owner raised the smallest payout from $50 to $200. Runs once, with the text that states it.
+      db.businessRule.updateMany({ where: { key: "minimumPayoutCents", value: { equals: 50_00 } }, data: { value: 200_00 } }),
+    ]);
+  }
   for (const [code, name, category, capability, envKeys, notes] of INTEGRATIONS) {
     const enabled = ["storage", "scanner", "email"].includes(code);
     await db.integrationConfig.upsert({ where: { code }, create: { code, name, category, capability, envKeys, notes, enabled }, update: { name, category, capability, envKeys, notes } });

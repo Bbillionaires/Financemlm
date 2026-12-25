@@ -10,6 +10,8 @@ import { accrue, approveCommissions, listCommissions, memberCommissions, memberR
 import { payableBalance, post } from "@/server/finance/journal";
 import { approveBatch, cancelBatch, confirmBatchPaid, createBatch, exportBatch, previewPayouts, startPayeeOnboarding, verifyPayee } from "@/server/finance/payouts";
 import { clearReceipt, commitStatement, matchReceipt, previewStatement, reverseReceipt, type StatementRow } from "@/server/finance/receipts";
+import { rule } from "@/server/rules";
+import { seedReference } from "@/server/seed/reference";
 import { client, code, funded, member, staff } from "./fixtures";
 
 const COLS = ["line_ref", "funding_ref", "type", "amount", "received_on"];
@@ -257,6 +259,25 @@ it("keeps the member agreement and the public page in step with the plan in use"
     expect(agreement.body).toContain(`${name} ${percent(rates.sponsor(plan))}`);
   }
   expect(agreement.body).toContain(`at least ${percent(rates.keepBps)} of each fee`);
+  expect(await rule("minimumPayoutCents")).toBe(200_00);
+  expect(agreement.body).toContain("minimum payout, currently $200.");
+});
+
+it("moves an existing site from the $50 text and setting to $200 once, then leaves staff changes alone", async () => {
+  const code = "MEMBER_AGREEMENT", now = (await currentAgreement(code))!;
+  const old = now.body.replace("$200. A smaller balance stays in your account and carries over until it does.", "$50.");
+  await db.agreement.update({ where: { id: now.id }, data: { status: "RETIRED" } });
+  await db.agreement.create({ data: { code, version: now.version + 1, title: now.title, body: old, status: "PUBLISHED" } });
+  await db.businessRule.update({ where: { key: "minimumPayoutCents" }, data: { value: 50_00 } });
+  await seedReference();
+  expect(await currentAgreement(code)).toMatchObject({ version: now.version + 2, body: now.body });
+  expect(await db.agreement.count({ where: { code, status: "PUBLISHED" } })).toBe(1);
+  expect(await rule("minimumPayoutCents")).toBe(200_00);
+  await db.businessRule.update({ where: { key: "minimumPayoutCents" }, data: { value: 50_00 } });
+  await seedReference();
+  expect((await currentAgreement(code))!.version).toBe(now.version + 2);
+  expect(await rule("minimumPayoutCents")).toBe(50_00);
+  await db.businessRule.update({ where: { key: "minimumPayoutCents" }, data: { value: 200_00 } });
 });
 
 describe("combined plan", () => {

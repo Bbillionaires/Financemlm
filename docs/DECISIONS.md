@@ -16,7 +16,7 @@ Every value below is provisional. "Where" says where to change it.
 | Package prices | $29.99, $59.99 and $99.99, unpublished drafts | Memberships |
 | How long a referral click counts | 30 days, and the last member's link wins | Settings |
 | How long a customer stays credited to a member | 365 days | Settings |
-| Smallest payout | $50 | Settings |
+| Smallest payout | $200, chosen by the owner in December 2026. Smaller balances carry over | Settings |
 | Grace period after a failed payment | 7 days | Settings |
 | Retention of deleted files that were part of a submission | 2,555 days (about 7 years) | Settings |
 | Refund and cancellation policy | Cancel any time, access until the paid period ends; staff refund by hand | Agreements |
@@ -26,7 +26,7 @@ Every value below is provisional. "Where" says where to change it.
 
 - The owner reports that counsel approved the model verbally (December 2026). Nothing about it has been entered in the app. Production still needs the written reference, with states and products, and the signed compensation launch gate.
 - A plan where only a paid package sets the rate, or that pays for recruiting, cannot be approved for production here. The combined plan can, through the steps above. "Production-based ranks" is saved as an alternative.
-- The member agreement (version 2) and the membership page list these rates. The page follows the plan in use. The agreement is fixed text, so publish a new version whenever the rates, the $50 minimum payout or the 20% we keep change. Its wording is still a draft for counsel.
+- The member agreement and the membership page list these rates. The page follows the plan in use. The agreement is fixed text, so publish a new version whenever the rates, the $200 minimum payout or the 20% we keep change. Its wording is still a draft for counsel.
 - All agreement, privacy and disclosure texts. The current ones are marked as drafts.
 - Whether the owner's David Allen Capital account can receive files that come from other members.
 
