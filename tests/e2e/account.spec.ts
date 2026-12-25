@@ -88,4 +88,21 @@ test.describe("software plan", () => {
     await expect(page.getByText(/will not renew/).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Cancel plan" })).toHaveCount(0);
   });
+
+  test("a member can end their membership and sees when a small balance is paid", async ({ page }) => {
+    page.on("dialog", (d) => d.accept());
+    expect((await page.goto("/m/dana-lee"))!.status()).toBe(200);
+    await page.goto("/member/settings");
+    await expect(page.getByText("between 90 and 180 days after you leave")).toBeVisible();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/leave.png`, fullPage: true });
+    await page.getByLabel("I want to end my membership").check();
+    await page.getByRole("button", { name: "End my membership" }).click();
+    await expect(page).toHaveURL(/\/member$/);
+    await expect(page.getByText(/Your membership ended on/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Share your page" })).toHaveCount(0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/left.png` });
+    await page.goto("/member/commissions");
+    await expect(page.getByText(/A balance under \$200 is paid between/)).toBeVisible();
+    expect((await page.goto("/m/dana-lee"))!.status()).toBe(404);
+  });
 });

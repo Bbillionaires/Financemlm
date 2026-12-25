@@ -149,6 +149,7 @@ enum MemberStatus {
   PENDING
   ACTIVE
   SUSPENDED
+  LEFT
 }
 
 model Member {
@@ -167,6 +168,8 @@ model Member {
   status         MemberStatus @default(PENDING)
   /// Production-based rank; deliberately independent of any paid subscription.
   productionRank String       @default("STARTER")
+  /// When the member ended their membership. Starts the clock for paying a small final balance.
+  leftAt         DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 

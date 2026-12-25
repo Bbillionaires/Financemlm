@@ -13,7 +13,7 @@ import { calculate, tierFor, type CalculationResult, type PlanTerms } from "../c
 import { post, reverse } from "./journal";
 
 const ESTIMATES: CommissionStatus[] = ["ESTIMATED", "AWAITING_FUNDING", "AWAITING_RECEIPT"];
-const UNPAID: CommissionStatus[] = ["COMPLIANCE_HOLD", "CLEARED", "APPROVED", "DISPUTED"];
+export const UNPAID: CommissionStatus[] = ["COMPLIANCE_HOLD", "CLEARED", "APPROVED", "DISPUTED"];
 
 type PlanVersion = Prisma.CompensationPlanVersionGetPayload<{ include: { rules: true; plan: true } }>;
 export const termsOf = (v: PlanVersion): PlanTerms => ({
@@ -113,7 +113,7 @@ export async function accrue(tx: Tx, receiptId: string): Promise<{ posted: numbe
     const delta = l.amountCents - already;
     if (delta === 0n) continue;
     const member = await tx.member.findUniqueOrThrow({ where: { id: l.memberId }, select: { status: true } });
-    const hold = !permitted.allowed ? permitted.reason : member.status !== "ACTIVE" ? "Member is not active." : null;
+    const hold = !permitted.allowed ? permitted.reason : !["ACTIVE", "LEFT"].includes(member.status) ? "Member is not active." : null;
     const dedupeKey = `${receiptId}:${l.memberId}:${l.kind}:${l.level}`;
     const entry = await tx.commissionEntry.create({
       data: {
@@ -159,7 +159,7 @@ export async function recheckHold(actor: Actor, id: string) {
   await serializable(async (tx) => {
     const e = await tx.commissionEntry.findUnique({ where: { id }, include: { member: true, funding: { include: { submission: { include: contextInclude } } } } });
     if (!e?.funding || e.status !== "COMPLIANCE_HOLD") throw conflict("This commission is not on hold.");
-    if (e.member.status !== "ACTIVE") throw blocked("The member is not active.");
+    if (!["ACTIVE", "LEFT"].includes(e.member.status)) throw blocked("The member is not active.");
     const s = e.funding.submission;
     const planVersionId = (e.ruleSnapshot as { planVersionId: string }).planVersionId;
     const r = await evaluateCompliance({ jurisdiction: s.application.jurisdiction, productId: s.productId, activity: "MEMBER_COMPENSATION", compPlanVersionId: planVersionId }, tx);

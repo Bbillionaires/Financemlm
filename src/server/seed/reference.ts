@@ -31,7 +31,7 @@ const AGREEMENTS: [code: string, title: string, body: string][] = [
 ];
 
 /** Lists the rates of "Combined plan" version 1. A plan with other rates needs a new version of this text. */
-const memberAgreement = (payout: string) => `DRAFT FOR LEGAL REVIEW. The rates below are used in the sandbox only. No commission is owed until this agreement is final and referral pay is approved for the product and state.
+const memberAgreement = (payout: string, leaving = "") => `DRAFT FOR LEGAL REVIEW. The rates below are used in the sandbox only. No commission is owed until this agreement is final and referral pay is approved for the product and state.
 
 1. Your role
 You refer customers to us. You are not a lender or a credit adviser. Do not quote loan rates or terms, collect documents, promise approval or make earnings claims.
@@ -62,10 +62,17 @@ We pay by bank transfer after we verify your legal name and tax form, once your 
 If a partner takes back a fee, we take back the commission on it from your balance.
 
 8. No promise of income
-Many referrals are not funded. Estimates in your account are not promises. A package is a monthly charge that you can cancel at any time. Buying one does not mean that you will earn anything.`;
-const MEMBER_AGREEMENT = memberAgreement("$200. A smaller balance stays in your account and carries over until it does.");
+Many referrals are not funded. Estimates in your account are not promises. A package is a monthly charge that you can cancel at any time. Buying one does not mean that you will earn anything.${leaving}`;
+const CARRIES_OVER = "$200. A smaller balance stays in your account and carries over until it does.";
+const LEAVING = `
+
+9. Leaving
+You can end your membership at any time. Your page goes offline, a paid package stops renewing, and new applications are not credited to you. Applications submitted before you left can still earn you a commission.
+A balance of $200 or more is paid in the next payout. A balance under $200 is paid no sooner than 90 days and no later than 180 days after you leave. A commission that clears after that is paid in the next payout.
+We can only pay you after your legal name and tax form are verified.`;
+const MEMBER_AGREEMENT = memberAgreement(CARRIES_OVER, LEAVING);
 /** Texts this file published before. Only these are replaced, never a version that staff wrote. */
-const OLD_MEMBER_AGREEMENTS = [AGREEMENTS.find(([code]) => code === "MEMBER_AGREEMENT")![2], memberAgreement("$50.")];
+const OLD_MEMBER_AGREEMENTS = [AGREEMENTS.find(([code]) => code === "MEMBER_AGREEMENT")![2], memberAgreement("$50."), memberAgreement(CARRIES_OVER)];
 
 const INTEGRATIONS: [code: string, name: string, category: string, capability: string, envKeys: string[], notes: string][] = [
   ["storage", "File storage", "Infrastructure", "Private object storage with signed links", ["STORAGE_PROVIDER", "S3_BUCKET", "S3_RESTRICTED_BUCKET"], "Local disk in development, AWS S3 when deployed."],
@@ -122,7 +129,7 @@ export async function seedReference() {
       db.agreement.updateMany({ where: { code: "MEMBER_AGREEMENT", status: "PUBLISHED" }, data: { status: "RETIRED" } }),
       db.agreement.create({ data: { code: "MEMBER_AGREEMENT", version: last._max.version! + 1, title: "Member agreement (draft)", body: MEMBER_AGREEMENT, status: "PUBLISHED" } }),
       // The owner raised the smallest payout from $50 to $200. Runs once, with the text that states it.
-      db.businessRule.updateMany({ where: { key: "minimumPayoutCents", value: { equals: 50_00 } }, data: { value: 200_00 } }),
+      ...(current.body.includes("currently $200") ? [] : [db.businessRule.updateMany({ where: { key: "minimumPayoutCents", value: { equals: 50_00 } }, data: { value: 200_00 } })]),
     ]);
   }
   for (const [code, name, category, capability, envKeys, notes] of INTEGRATIONS) {

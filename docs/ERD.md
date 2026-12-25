@@ -160,6 +160,7 @@ erDiagram
     String businessName
     MemberStatus status
     String productionRank
+    DateTime leftAt
     DateTime createdAt
     DateTime updatedAt
   }

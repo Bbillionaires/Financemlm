@@ -78,6 +78,8 @@ export async function buildSnapshot(tx: Tx, clientId: string): Promise<{ memberI
     const chain = [{ memberId: open.memberId!, level: 0 }, ...(await ancestryAt(tx, open.memberId!, now))];
     for (const step of chain) {
       const m = await tx.member.findUniqueOrThrow({ where: { id: step.memberId } });
+      // A sponsor who left earns nothing on later applications. Nobody moves up a level to take the place.
+      if (m.status === "LEFT") continue;
       snapshot.members.push({ ...step, memberNumber: m.memberNumber, productionRank: (await refreshProductionRank(tx, m.id)) ?? m.productionRank, subscriptionTier: await subscriptionTier(tx, m.id) });
     }
   }

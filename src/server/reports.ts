@@ -7,6 +7,7 @@ import { toCsv, toXlsx } from "@/lib/tabular";
 import { can, requireMember, requirePermission, type Actor } from "./actor";
 import { audit } from "./audit";
 import { memberCommissions } from "./finance/commissions";
+import { finalPayouts } from "./finance/payouts";
 
 export type ReportFilter = { product?: string; member?: string; state?: string; partner?: string; status?: string; from?: Date; to?: Date; received?: "yes" | "no" };
 
@@ -51,11 +52,13 @@ export async function overview(actor: Actor, f: ReportFilter) {
     db.client.count({ where: { possibleDuplicateOf: { not: null } } }), db.application.count({ where: { duplicateFlag: { not: null }, status: { in: ["SUBMITTED", "IN_REVIEW", "DOCUMENTS_REQUESTED", "READY"] } } }),
     db.paymentProviderAccount.count({ where: { status: "SUSPENDED" } }), db.documentRequest.count({ where: { status: "OPEN" } }), db.dataRequest.count({ where: { status: "OPEN" } }), db.supportTicket.count({ where: { status: "OPEN" } }),
   ]);
+  const finals = can(actor, "finance.read") ? (await finalPayouts(actor)).filter((p) => p.open && p.next !== "In a batch").length : 0;
   const plans = Object.entries(Object.groupBy(subs, (s) => s.planVersion.plan.name)).map(([name, l]) => ({ name, count: l!.length }));
   const flags = [
     { label: "Commission calculations blocked", count: exceptions, href: "/admin/commissions" }, { label: "Commissions on compliance hold", count: holds, href: "/admin/commissions?status=COMPLIANCE_HOLD" }, { label: "Open commission disputes", count: disputes, href: "/admin/commissions" },
     { label: "Possible duplicate customers", count: duplicates, href: "/admin/clients" }, { label: "Possible duplicate applications", count: duplicateApps, href: "/admin/applications" }, { label: "Suspended payment processors", count: suspended, href: "/admin/billing" },
     { label: "Background jobs that gave up", count: dead, href: "/admin/integrations" }, { label: "Open privacy requests", count: privacy, href: "/admin/clients/requests" },
+    { label: "Final payouts due to former members", count: finals, href: "/admin/payouts" },
   ].filter((x) => x.count > 0);
   const s = sums!;
   return {

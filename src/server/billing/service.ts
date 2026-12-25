@@ -64,6 +64,7 @@ export async function startCheckout(actor: Actor, planCode: string, provider: Bi
   if (!agreed) throw new AppError("Please agree to the recurring payment terms.");
   const plan = (await purchasablePlans()).find((p) => p.code === planCode);
   if (!plan) throw notFound("Plan");
+  if (await db.member.count({ where: { id: memberId, status: "LEFT" } })) throw conflict("Your membership has ended. Contact support to come back.");
   const { adapter, account } = await usableAccount(db, provider);
   const sub = await serializable(async (tx) => {
     const running = await tx.subscription.findFirst({ where: { memberId, status: { in: RUNNING }, cancelAtPeriodEnd: false } });
@@ -77,6 +78,9 @@ export async function startCheckout(actor: Actor, planCode: string, provider: Bi
   await db.subscription.update({ where: { id: sub.id }, data: { checkoutRef: checkout.checkoutRef, externalId: checkout.externalId } });
   return checkout.url;
 }
+
+/** Subscriptions that would charge again. */
+export const runningSubscriptions = (memberId: string) => db.subscription.findMany({ where: { memberId, status: { in: RUNNING }, cancelAtPeriodEnd: false }, select: { id: true } });
 
 export async function cancelSubscription(actor: Actor, subscriptionId: string) {
   const memberId = requireMember(actor);

@@ -10,6 +10,8 @@ export const RULES = {
   attributionWindowDays: { schema: z.number().int().min(1).max(365), default: 30, description: "Days a referral link visit is remembered before the customer registers" },
   attributionLifetimeDays: { schema: z.number().int().min(1).max(3650), default: 365, description: "Days a registered customer's new applications stay attributed to the member" },
   minimumPayoutCents: { schema: z.number().int().min(0).max(100_000_00), default: 200_00, description: "Smallest payable balance, in cents" },
+  finalPayoutFromDays: { schema: z.number().int().min(0).max(365), default: 90, description: "Days after a member leaves before a balance under the smallest payout can be paid" },
+  finalPayoutByDays: { schema: z.number().int().min(1).max(730), default: 180, description: "Days after a member leaves by which that balance must be paid" },
   maxUploadMb: { schema: z.number().int().min(1).max(100), default: 25, description: "Largest single upload, in megabytes" },
   documentRequestLinkDays: { schema: z.number().int().min(1).max(60), default: 14, description: "Days a secure document request link stays valid" },
   documentReminderDays: { schema: z.number().int().min(1).max(30), default: 3, description: "Days between document request reminders" },
@@ -41,6 +43,8 @@ export async function setRule(actor: Actor, key: string, value: number, confirme
   if (!parsed.success) throw new AppError(`Value out of range: ${parsed.error.issues[0]?.message}`);
   await db.$transaction(async (tx) => {
     const before = await rule(key as RuleKey, tx);
+    const from = key === "finalPayoutFromDays" ? parsed.data : await rule("finalPayoutFromDays", tx), by = key === "finalPayoutByDays" ? parsed.data : await rule("finalPayoutByDays", tx);
+    if (from >= by) throw new AppError("The first day for a final payout must come before the last day.");
     await tx.businessRule.upsert({
       where: { key }, create: { key, value: parsed.data, description: def.description, provisional: !confirmed },
       update: { value: parsed.data, provisional: !confirmed },

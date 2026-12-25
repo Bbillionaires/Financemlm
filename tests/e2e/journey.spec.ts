@@ -52,7 +52,7 @@ test("a visitor follows a member's link, confirms their email and applies", asyn
   await expect(mail.getByText("Uploaded", { exact: true })).toHaveCount(1);
   await files.nth(1).setInputFiles([1, 2, 3].map((n) => ({ name: `statement-${n}.pdf`, mimeType: "application/pdf", buffer: pdf(`${id}-${n}`) })));
   await expect(mail.getByText("Uploaded", { exact: true })).toHaveCount(4);
-  await expect(async () => { await mail.reload(); await expect(mail.getByText("Complete, 3 files")).toBeVisible({ timeout: 1000 }); }).toPass();
+  await expect(async () => { await mail.reload(); await expect(mail.getByText("Complete, 3 files")).toBeVisible({ timeout: 1000 }); await expect(mail.getByText("Complete, 1 file", { exact: true })).toBeVisible({ timeout: 1000 }); }).toPass();
   await context.storageState({ path: ".data/e2e-auth/journey.json" });
 });
 

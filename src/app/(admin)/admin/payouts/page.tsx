@@ -5,17 +5,18 @@ import { db } from "@/lib/db";
 import { formatDay, formatTime, label, pageOf, type Query } from "@/lib/format";
 import { formatCents, sum } from "@/lib/money";
 import { can } from "@/server/actor";
-import { listBatches, previewPayouts } from "@/server/finance/payouts";
+import { finalPayouts, listBatches, previewPayouts } from "@/server/finance/payouts";
 import { staffPage } from "@/server/session";
 export default async function Payouts({ searchParams }: { searchParams: Promise<Query> }) {
   const a = await staffPage("finance.read"), page = pageOf(await searchParams), manage = can(a, "finance.manage");
-  const [ready, { rows, total }, payees] = await Promise.all([previewPayouts(a), listBatches(a, page), db.payeeProfile.findMany({ where: { verifiedAt: null }, include: { member: { select: { displayName: true, memberNumber: true } } }, take: 50 })]);
+  const [ready, { rows, total }, payees, finals] = await Promise.all([previewPayouts(a), listBatches(a, page), db.payeeProfile.findMany({ where: { verifiedAt: null }, include: { member: { select: { displayName: true, memberNumber: true } } }, take: 50 }), finalPayouts(a)]);
   const people = new Map((await db.user.findMany({ where: { id: { in: rows.flatMap((b) => b.approvals.map((x) => x.userId)) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   return (
     <>
       <PageHead title="Payouts" lead="Approved commissions become a batch. Two different people approve it, finance pays it through the bank, then records the confirmation. This system never moves money itself." />
       <Section title="Ready to pay">{ready.payable.length ? <div className="flex flex-wrap items-center justify-between gap-4"><p className="text-xl"><strong className="tabular-nums">{formatCents(sum(ready.payable.map((p) => p.amountCents)))}</strong> to {ready.payable.length} {ready.payable.length === 1 ? "member" : "members"}</p>{manage && <Form action={newBatch} submit="Create batch" />}</div> : <Empty>No approved balance is ready to pay.</Empty>}
         {ready.skipped.length > 0 && <div className="mt-5"><Table caption="Not included" head={["Not included", "Balance", "Why"]} right={[1]} empty="" rows={ready.skipped.map((s) => ({ key: s.memberNumber, cells: [s.memberNumber, formatCents(s.amountCents), s.reason] }))} /></div>}</Section>
+      {finals.length > 0 && <Section title="Final payouts" lead="Members who left with a balance under the smallest payout. Pay each one inside its window."><Table caption="Final payouts" head={["Member", "Balance", "Left", "Pay from", "Pay by", "Next step"]} right={[1]} empty="" rows={finals.map((p) => ({ key: p.memberId, cells: [`${p.displayName} (${p.memberNumber})`, formatCents(p.amountCents), formatDay(p.leftAt), formatDay(p.from), <span key="by" className={p.overdue ? "font-bold text-bad" : ""}>{formatDay(p.by)}{p.overdue && " (overdue)"}</span>, p.next] }))} /></Section>}
       <Section title="Batches">{rows.length ? <ul className="grid gap-5">{rows.map((b) => (
         <li key={b.id} className="rounded-md border border-line p-4">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3"><h3 className="text-lg font-bold">{b.batchNumber} <Badge status={b.status} /></h3><p className="text-lg font-bold tabular-nums">{formatCents(b.totalCents)}</p></div>

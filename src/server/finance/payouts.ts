@@ -1,6 +1,7 @@
 import "server-only";
-import { db, nextNumber, serializable } from "@/lib/db";
+import { db, nextNumber, serializable, type Tx } from "@/lib/db";
 import { AppError, blocked, conflict, forbidden, notFound } from "@/lib/errors";
+import { formatDay } from "@/lib/format";
 import { centsToDecimal, sum } from "@/lib/money";
 import { toCsv } from "@/lib/tabular";
 import { audit, pageArgs } from "../audit";
@@ -8,11 +9,37 @@ import { requireMember, requirePermission, type Actor } from "../actor";
 import { assertModeAllowed } from "../compliance";
 import { notify } from "../notify";
 import { rule } from "../rules";
+import { UNPAID } from "./commissions";
 import { post } from "./journal";
 
 export type Skipped = { memberNumber: string; amountCents: bigint; reason: string };
 
-async function eligible(tx: Parameters<Parameters<typeof serializable>[0]>[0]) {
+/** When a balance below the smallest payout is paid to someone who left. */
+export async function finalWindow(leftAt: Date, tx: Tx = db) {
+  const day = async (key: "finalPayoutFromDays" | "finalPayoutByDays") => new Date(leftAt.getTime() + (await rule(key, tx)) * 86_400_000);
+  return { from: await day("finalPayoutFromDays"), by: await day("finalPayoutByDays") };
+}
+
+const payeeReady = (p: { verifiedAt: Date | null; taxFormStatus: string; bankPayeeRef: string | null } | null) => Boolean(p?.verifiedAt && p.taxFormStatus === "VERIFIED" && p.bankPayeeRef);
+
+/** Small balances of members who left, earliest deadline first, with what each one still needs. */
+export async function finalPayouts(actor: Actor, tx: Tx = db) {
+  requirePermission(actor, "finance.read");
+  const now = new Date(), minimum = BigInt(await rule("minimumPayoutCents", tx));
+  const entries = await tx.commissionEntry.findMany({ where: { status: { in: UNPAID }, receiptId: { not: null }, member: { status: "LEFT" } }, include: { member: { include: { payee: true } } } });
+  const out = [];
+  for (const [memberId, list] of Map.groupBy(entries, (e) => e.memberId)) {
+    const m = list[0]!.member, amountCents = sum(list.map((e) => e.amountCents));
+    if (amountCents <= 0n || amountCents >= minimum || !m.leftAt) continue;
+    const w = await finalWindow(m.leftAt, tx);
+    const next = list.every((e) => e.payoutItemId) ? "In a batch" : list.some((e) => ["COMPLIANCE_HOLD", "DISPUTED"].includes(e.status)) ? "Settle the hold or dispute" : list.some((e) => e.status === "CLEARED") ? "Approve the commissions"
+      : !payeeReady(m.payee) ? "Verify the payee and tax form" : now < w.from ? "Wait for the first day" : "Ready for the next batch";
+    out.push({ memberId, memberNumber: m.memberNumber, displayName: m.displayName, amountCents, leftAt: m.leftAt, ...w, next, open: now >= w.from, overdue: now > w.by });
+  }
+  return out.toSorted((a, b) => a.by.getTime() - b.by.getTime());
+}
+
+async function eligible(tx: Tx) {
   const entries = await tx.commissionEntry.findMany({ where: { status: "APPROVED", payoutItemId: null, receiptId: { not: null } }, include: { member: { include: { payee: true } } } });
   const minimum = BigInt(await rule("minimumPayoutCents", tx));
   const groups = Map.groupBy(entries, (e) => e.memberId);
@@ -21,12 +48,19 @@ async function eligible(tx: Parameters<Parameters<typeof serializable>[0]>[0]) {
   for (const [memberId, list] of groups) {
     const m = list[0]!.member;
     const amountCents = sum(list.map((e) => e.amountCents));
-    const reason = m.status === "SUSPENDED" ? "Member is suspended" : !m.payee?.verifiedAt || m.payee.taxFormStatus !== "VERIFIED" || !m.payee.bankPayeeRef ? "Payee or tax form not verified"
-      : amountCents <= 0n ? "Balance is owed to the company" : amountCents < minimum ? "Below the minimum payout" : null;
+    const reason = m.status === "SUSPENDED" ? "Member is suspended" : !payeeReady(m.payee) ? "Payee or tax form not verified"
+      : amountCents <= 0n ? "Balance is owed to the company" : amountCents >= minimum ? null : await smallBalance(m, tx);
     if (reason) skipped.push({ memberNumber: m.memberNumber, amountCents, reason });
     else payable.push({ memberId, amountCents, entryIds: list.map((e) => e.id) });
   }
   return { payable, skipped };
+}
+
+/** Why a balance under the smallest payout has to wait, or null once a former member's window has opened. */
+async function smallBalance(m: { status: string; leftAt: Date | null }, tx: Tx) {
+  if (m.status !== "LEFT" || !m.leftAt) return "Below the minimum payout";
+  const { from } = await finalWindow(m.leftAt, tx);
+  return new Date() < from ? `Left. Can be paid from ${formatDay(from)}` : null;
 }
 
 export async function previewPayouts(actor: Actor) {

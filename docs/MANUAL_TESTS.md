@@ -41,6 +41,7 @@ Start the site and the worker with demo data ([README](../README.md)). Use made-
 1. As `free@demo.test`, open **Commissions**. "Your rate" shows 10% and what the next level needs.
 2. As `basic@demo.test`, it shows 20%. As `agency@demo.test`, 50%.
 3. As `finance@demo.test`, open **Rules and simulator** and simulate the combined plan: $100,000 funded, $10,000 fee, tier Free. The member gets $1,000.
+4. As `free@demo.test`, open **My page** and end the membership. The public page goes offline, and the note gives the 90 and 180 day dates. To undo it, sign in as `compliance@demo.test`, open the member and choose **Restore**.
 
 ## E. Rules that must hold
 

@@ -30,6 +30,7 @@
 
 **5. Finance**
 - [x] Combined commission plan: 10% free start, higher rates by results or paid package, "Your rate" for members
+- [x] Members can end their membership. Small final balances open on day 90 with a day 180 deadline
 - [x] Versioned plans, simulator, balanced append-only journal, blocked-margin queue
 - [x] CSV and Excel statement import, clearing, reversal, disputes, member statements
 - [x] Two-person payouts, CSV for the bank, bank confirmation

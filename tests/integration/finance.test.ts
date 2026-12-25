@@ -8,9 +8,12 @@ import { currentAgreement } from "@/server/content";
 import { revokePolicy } from "@/server/compliance";
 import { accrue, approveCommissions, listCommissions, memberCommissions, memberRate, openDispute, recheckHold, resolveDispute, resolveException } from "@/server/finance/commissions";
 import { payableBalance, post } from "@/server/finance/journal";
-import { approveBatch, cancelBatch, confirmBatchPaid, createBatch, exportBatch, previewPayouts, startPayeeOnboarding, verifyPayee } from "@/server/finance/payouts";
+import { approveBatch, cancelBatch, confirmBatchPaid, createBatch, exportBatch, finalPayouts, previewPayouts, startPayeeOnboarding, verifyPayee } from "@/server/finance/payouts";
 import { clearReceipt, commitStatement, matchReceipt, previewStatement, reverseReceipt, type StatementRow } from "@/server/finance/receipts";
-import { rule } from "@/server/rules";
+import { startCheckout } from "@/server/billing/service";
+import { leaveMembership } from "@/server/leaving";
+import { getStorefront, setMemberStatus } from "@/server/members";
+import { rule, setRule } from "@/server/rules";
 import { seedReference } from "@/server/seed/reference";
 import { client, code, funded, member, staff } from "./fixtures";
 
@@ -216,6 +219,77 @@ describe("payouts", () => {
     await earn(1_00n);
     expect((await previewPayouts(finance)).payable.find((p) => p.memberId === m.member.id)?.amountCents).toBe(200_00n);
   });
+  describe("leaving", () => {
+    const DAY = 86_400_000;
+    const left = (memberId: string, days: number) => db.member.update({ where: { id: memberId }, data: { leftAt: new Date(Date.now() - days * DAY) } });
+    const skipped = async (memberId: string) => { const m = await db.member.findUniqueOrThrow({ where: { id: memberId } }); return (await previewPayouts(finance)).skipped.find((s) => s.memberNumber === m.memberNumber)?.reason; };
+    const payable = async (memberId: string) => (await previewPayouts(finance)).payable.find((p) => p.memberId === memberId)?.amountCents;
+    const due = async (memberId: string) => (await finalPayouts(finance)).find((p) => p.memberId === memberId);
+
+    it("pays a small balance from day 90, flags it after day 180, and still pays larger ones at once", async () => {
+      const m = await member();
+      const f = await funded({ memberId: m.member.id, fee: 1_500_00n });
+      await expect(leaveMembership(m.actor, false)).rejects.toThrow(/confirm/);
+      await leaveMembership(m.actor, true);
+      await expect(leaveMembership(m.actor, true)).rejects.toEqual(code("CONFLICT"));
+      // The partner pays after the member left. The commission is earned, not held.
+      await receive(f.ref, "1500");
+      expect((await live(f.funding.id)).map((e) => [e.amountCents, e.status])).toEqual([[150_00n, "CLEARED"]]);
+      expect((await due(m.member.id))?.next).toBe("Approve the commissions");
+      await approveCommissions(finance, (await live(f.funding.id)).map((e) => e.id));
+      expect((await due(m.member.id))?.next).toBe("Verify the payee and tax form");
+      await verify(m);
+      expect(await skipped(m.member.id)).toMatch(/^Left\. Can be paid from/);
+      await left(m.member.id, 89.9);
+      expect(await payable(m.member.id)).toBeUndefined();
+      expect(await due(m.member.id)).toMatchObject({ next: "Wait for the first day", open: false, overdue: false });
+      await left(m.member.id, 90.1);
+      expect(await payable(m.member.id)).toBe(150_00n);
+      expect(await due(m.member.id)).toMatchObject({ next: "Ready for the next batch", open: true, overdue: false });
+      await left(m.member.id, 180.1);
+      expect(await due(m.member.id)).toMatchObject({ overdue: true });
+      const batch = await createBatch(finance);
+      expect((await due(m.member.id))?.next).toBe("In a batch");
+      await cancelBatch(finance, batch.id, "Test only");
+
+      const big = await member(); await verify(big);
+      const g = await funded({ memberId: big.member.id, fee: 2_000_00n });
+      await receive(g.ref, "2000"); await approveCommissions(finance, (await live(g.funding.id)).map((e) => e.id));
+      await leaveMembership(big.actor, true);
+      expect(await payable(big.member.id)).toBe(200_00n);
+      expect(await due(big.member.id)).toBeUndefined();
+      await expect(finalPayouts(m.actor)).rejects.toEqual(code("FORBIDDEN"));
+    });
+
+    it("stops renewals and new credit, keeps the sponsor line honest, and lets staff bring someone back", async () => {
+      const { up, m } = await pair("PROFESSIONAL", "AGENCY");
+      await leaveMembership(up.actor, true);
+      const sub = await db.subscription.findFirstOrThrow({ where: { memberId: up.member.id } });
+      expect(sub.cancelAtPeriodEnd).toBe(true);
+      expect(await getStorefront(up.member.publicSlug)).toBeNull();
+      await expect(startCheckout(up.actor, "BASIC", "DEMO", true)).rejects.toThrow();
+      // A deal by the recruit after the sponsor left pays the recruit only.
+      const f = await funded({ memberId: m.member.id });
+      expect((await db.commissionEntry.findMany({ where: { fundingId: f.funding.id } })).map((e) => e.memberId)).toEqual([m.member.id]);
+      // The former member's own customers are no longer credited.
+      const g = await funded({ memberId: up.member.id });
+      expect(await db.commissionEntry.count({ where: { fundingId: g.funding.id } })).toBe(0);
+      const compliance = await staff("COMPLIANCE");
+      await expect(setMemberStatus(compliance, up.member.id, "SUSPENDED", "Test")).rejects.toEqual(code("CONFLICT"));
+      await setMemberStatus(compliance, up.member.id, "ACTIVE", "Came back");
+      expect(await db.member.findUniqueOrThrow({ where: { id: up.member.id } })).toMatchObject({ status: "ACTIVE", leftAt: null });
+      await setMemberStatus(compliance, up.member.id, "SUSPENDED", "Test");
+      await expect(leaveMembership(up.actor, true)).rejects.toEqual(code("CONFLICT"));
+    });
+
+    it("keeps the first day before the last day", async () => {
+      const admin = await staff("SUPERADMIN");
+      await expect(setRule(admin, "finalPayoutFromDays", 180, true)).rejects.toThrow(/before the last day/);
+      await expect(setRule(admin, "finalPayoutByDays", 90, true)).rejects.toThrow(/before the last day/);
+      expect([await rule("finalPayoutFromDays"), await rule("finalPayoutByDays")]).toEqual([90, 180]);
+      expect((await currentAgreement("MEMBER_AGREEMENT"))!.body).toContain("no sooner than 90 days and no later than 180 days");
+    });
+  });
   it("releases entries when a batch is canceled", async () => {
     const { m, ids } = await approved(); await verify(m);
     const b = await createBatch(finance);
@@ -277,7 +351,7 @@ it("keeps the member agreement and the public page in step with the plan in use"
 
 it("moves an existing site from the $50 text and setting to $200 once, then leaves staff changes alone", async () => {
   const code = "MEMBER_AGREEMENT", now = (await currentAgreement(code))!;
-  const old = now.body.replace("$200. A smaller balance stays in your account and carries over until it does.", "$50.");
+  const before = now.body.split("\n\n9. Leaving")[0]!, old = before.replace("$200. A smaller balance stays in your account and carries over until it does.", "$50.");
   await db.agreement.update({ where: { id: now.id }, data: { status: "RETIRED" } });
   await db.agreement.create({ data: { code, version: now.version + 1, title: now.title, body: old, status: "PUBLISHED" } });
   await db.businessRule.update({ where: { key: "minimumPayoutCents" }, data: { value: 50_00 } });
@@ -288,6 +362,11 @@ it("moves an existing site from the $50 text and setting to $200 once, then leav
   await db.businessRule.update({ where: { key: "minimumPayoutCents" }, data: { value: 50_00 } });
   await seedReference();
   expect((await currentAgreement(code))!.version).toBe(now.version + 2);
+  expect(await rule("minimumPayoutCents")).toBe(50_00);
+  // The version without the leaving terms is replaced too, and a minimum that staff chose since then stays.
+  await db.agreement.updateMany({ where: { code, status: "PUBLISHED" }, data: { body: before } });
+  await seedReference();
+  expect(await currentAgreement(code)).toMatchObject({ version: now.version + 3, body: now.body });
   expect(await rule("minimumPayoutCents")).toBe(50_00);
   await db.businessRule.update({ where: { key: "minimumPayoutCents" }, data: { value: 200_00 } });
 });

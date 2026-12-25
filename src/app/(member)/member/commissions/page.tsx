@@ -1,5 +1,6 @@
 import { dispute, savePayee } from "@/app/actions/member";
 import { Field, Form } from "@/components/form";
+import { LeftNote } from "@/components/left";
 import { Badge, Figures, Note, PageHead, Pager, Section, Table } from "@/components/ui";
 import { db } from "@/lib/db";
 import { formatDay, pageOf, type Query } from "@/lib/format";
@@ -9,13 +10,14 @@ import { memberPayouts } from "@/server/finance/payouts";
 import { memberPage } from "@/server/session";
 export default async function Commissions({ searchParams }: { searchParams: Promise<Query> }) {
   const a = await memberPage(), page = pageOf(await searchParams);
-  const [c, payouts, payee, rate] = await Promise.all([memberCommissions(a, page), memberPayouts(a), db.payeeProfile.findUnique({ where: { memberId: a.memberId } }), memberRate(a)]);
+  const [c, payouts, payee, rate, me] = await Promise.all([memberCommissions(a, page), memberPayouts(a), db.payeeProfile.findUnique({ where: { memberId: a.memberId } }), memberRate(a), db.member.findUniqueOrThrow({ where: { id: a.memberId }, select: { status: true, leftAt: true } })]);
   const t = c.totals;
   return (
     <>
       <PageHead title="Commissions" lead="An estimate is not a promise. A commission is only cleared after the funding partner's fee has reached our bank."><a className="btn btn-quiet btn-small" href="/api/exports/statement?format=csv">CSV statement</a><a className="btn btn-quiet btn-small" href="/api/exports/statement?format=xlsx">Excel statement</a></PageHead>
       <Figures items={[{ label: "Estimated", value: formatCents((t.ESTIMATED ?? 0n) + (t.AWAITING_FUNDING ?? 0n) + (t.AWAITING_RECEIPT ?? 0n)) }, { label: "On hold or disputed", value: formatCents((t.COMPLIANCE_HOLD ?? 0n) + (t.DISPUTED ?? 0n)) }, { label: "Cleared, not yet paid", value: formatCents((t.CLEARED ?? 0n) + (t.APPROVED ?? 0n)) }, { label: "Paid", value: formatCents(t.PAID ?? 0n) }]} />
-      {rate && <Section title="Your rate" lead="Your share of the fee a funding partner pays us. It is set when a customer submits an application, and later changes do not affect that application.">
+      {me.leftAt && <div className="mb-8"><LeftNote leftAt={me.leftAt} /></div>}
+      {rate && me.status !== "LEFT" && <Section title="Your rate" lead="Your share of the fee a funding partner pays us. It is set when a customer submits an application, and later changes do not affect that application.">
         <p className="text-3xl font-bold tabular-nums">{formatBps(rate.rateBps)}</p>
         <p className="mt-1">{rate.fromResults ? "Earned from funded results." : "From your membership."} Your customers received {formatCents(rate.volume)} in funding over the last 12 months.</p>
         {rate.next && <p className="mt-1">At {formatCents(rate.next.volumeCents)}, your rate becomes {formatBps(rate.next.rateBps)}. You do not need to buy anything.</p>}

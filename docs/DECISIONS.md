@@ -17,6 +17,7 @@ Every value below is provisional. "Where" says where to change it.
 | How long a referral click counts | 30 days, and the last member's link wins | Settings |
 | How long a customer stays credited to a member | 365 days | Settings |
 | Smallest payout | $200, chosen by the owner in December 2026. Smaller balances carry over | Settings |
+| Balance under $200 when a member leaves | Paid 90 to 180 days after they leave, chosen by the owner in December 2026. The app shows finance the dates. A person still makes the payment | Settings |
 | Grace period after a failed payment | 7 days | Settings |
 | Retention of deleted files that were part of a submission | 2,555 days (about 7 years) | Settings |
 | Refund and cancellation policy | Cancel any time, access until the paid period ends; staff refund by hand | Agreements |

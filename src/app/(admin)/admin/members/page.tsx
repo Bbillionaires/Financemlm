@@ -7,7 +7,7 @@ import { formatDay, one, pageOf, pick, type Query } from "@/lib/format";
 import { can } from "@/server/actor";
 import { listMembers } from "@/server/members";
 import { staffPage } from "@/server/session";
-const S = ["PENDING", "ACTIVE", "SUSPENDED"] as const;
+const S = ["PENDING", "ACTIVE", "SUSPENDED", "LEFT"] as const;
 export default async function Members({ searchParams }: { searchParams: Promise<Query> }) {
   const a = await staffPage("members.read"), q = await searchParams, page = pageOf(q);
   const [{ rows, total }, changes] = await Promise.all([listMembers(a, { page, search: one(q, "search"), status: pick(one(q, "status"), S) }), can(a, "members.manage") ? db.sponsorChangeRequest.findMany({ where: { status: "PENDING" }, include: { member: { select: { displayName: true, memberNumber: true } } }, orderBy: { createdAt: "asc" } }) : []]);

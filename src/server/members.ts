@@ -102,7 +102,8 @@ export async function setMemberStatus(actor: Actor, memberId: string, status: "A
     const m = await tx.member.findUnique({ where: { id: memberId } });
     if (!m) throw notFound("Member");
     if (m.userId === actor.userId) throw forbidden("You cannot change your own membership status.");
-    await tx.member.update({ where: { id: memberId }, data: { status } });
+    if (m.status === "LEFT" && status === "SUSPENDED") throw conflict("This member already left.");
+    await tx.member.update({ where: { id: memberId }, data: { status, leftAt: null } });
     await audit(tx, actor, "member.status_changed", "Member", memberId, { from: m.status, to: status, reason });
   });
 }
