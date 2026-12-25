@@ -38,7 +38,9 @@
 
 **6. Memberships**
 - [x] Demo checkout, plan changes, cancellation, refunds, failed payments, chargebacks
-- [~] Square and PayPal: written, tested only with stand-ins, never with a sandbox account
+- [~] Square: tested on staging with a Square sandbox account, December 2026: checkout page, payment, plan start, 20% rate, payment record and cancellation. Square's sandbox does not create the subscription after a hosted checkout, so that one step was done through its API. Renewals, failed charges, refunds, disputes and plan changes are tested only with stand-ins
+- [ ] Square: one real low-price purchase, canceled and refunded, before launch. Square staff recommend this because the sandbox cannot run the whole flow
+- [~] PayPal: written, tested only with stand-ins, never with a sandbox account
 
 **7. Administration**
 - [x] All administrator pages, filters, exports without personal details, audit log
@@ -72,3 +74,4 @@
 ## Launch gates
 
 All eight are open: legal entity and brand, state and product permissions, lawful compensation, partner permissions, processor acceptance, contracts and notices, security test and restore, payout and accounting controls. **This is not ready for launch.**
+- [ ] Find out why `finance.test.ts` was once reported as failed (25 December 2026) while all 151 tests passed. The message was not kept, and four reruns were clean

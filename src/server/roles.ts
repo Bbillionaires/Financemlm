@@ -35,3 +35,14 @@ export async function revokeRole(actor: Actor, assignmentId: string) {
     await audit(tx, actor, "role.revoked", "User", r.userId, { role: r.role });
   });
 }
+/** Run from the host by `npm run staff:reset-two-step`, never from the site: whoever can do this can get past the second step. */
+export async function resetTwoStep(email: string) {
+  await serializable(async (tx) => {
+    const u = await tx.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+    if (!u) throw notFound("An account with that email");
+    await tx.twoFactor.deleteMany({ where: { userId: u.id } });
+    await tx.user.update({ where: { id: u.id }, data: { twoFactorEnabled: false } });
+    await tx.session.deleteMany({ where: { userId: u.id } });
+    await audit(tx, null, "account.two_factor_reset", "User", u.id);
+  });
+}

@@ -10,7 +10,7 @@ import { draftAgreement, draftMaterial, memberMaterials, outstandingAgreements, 
 import { clearReceipt, commitStatement, previewStatement } from "@/server/finance/receipts";
 import { drainOutbox } from "@/server/outbox";
 import { exportReport, memberStatement, overview } from "@/server/reports";
-import { grantRole, listStaff, revokeRole } from "@/server/roles";
+import { grantRole, listStaff, resetTwoStep, revokeRole } from "@/server/roles";
 import { closeTicket, getTicket, listTickets, openTicket, replyTicket } from "@/server/support";
 import { client, code, funded, member, staff, submitted, upload } from "./fixtures";
 
@@ -61,6 +61,19 @@ describe("roles", () => {
     await revokeRole(admin, role.id);
     expect((await loadActor(c.client.userId))!.roles).toEqual([]);
     expect(await db.session.count({ where: { userId: c.client.userId } })).toBe(0);
+  });
+  it("resets two-step sign-in for one person only, signs them out and records it", async () => {
+    const lost = await client(), other = await client();
+    for (const x of [lost, other]) {
+      await db.user.update({ where: { id: x.client.userId }, data: { twoFactorEnabled: true, twoFactors: { create: { secret: "s", backupCodes: "b" } } } });
+      await db.session.create({ data: { id: crypto.randomUUID(), userId: x.client.userId, token: crypto.randomUUID(), expiresAt: new Date(Date.now() + 1e6) } });
+    }
+    await resetTwoStep(lost.client.email.toUpperCase());
+    const state = (id: string) => db.user.findUniqueOrThrow({ where: { id }, select: { twoFactorEnabled: true, _count: { select: { twoFactors: true, sessions: true } } } });
+    expect(await state(lost.client.userId)).toEqual({ twoFactorEnabled: false, _count: { twoFactors: 0, sessions: 0 } });
+    expect(await state(other.client.userId)).toEqual({ twoFactorEnabled: true, _count: { twoFactors: 1, sessions: 1 } });
+    expect(await db.auditEvent.count({ where: { action: "account.two_factor_reset", targetId: lost.client.userId } })).toBe(1);
+    await expect(resetTwoStep("nobody@t.test")).rejects.toEqual(code("NOT_FOUND"));
   });
 });
 

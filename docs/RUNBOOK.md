@@ -37,11 +37,13 @@
 | AWS, Square, PayPal, Turnstile | Create the new key, change it in the host, run **Check now**, then delete the old key |
 | Database password | Change it in Railway, then restart both services |
 
-To reset someone's two-step sign-in, confirm who they are by phone, then have a second person watch while you run:
+To reset someone's two-step sign-in, confirm who they are by phone, then have a second person watch while you run this on the web service:
 
-```sql
-DELETE FROM "TwoFactor" WHERE "userId" = '…'; UPDATE "User" SET "twoFactorEnabled" = false WHERE "id" = '…'; DELETE FROM "Session" WHERE "userId" = '…';
+```sh
+npm run staff:reset-two-step -- person@example.com
 ```
+
+It signs them out everywhere and is recorded in the audit log.
 
 ## Backups
 

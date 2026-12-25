@@ -21,6 +21,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx --conditions=react-server prisma/seed.ts",
     "storage:setup": "tsx --conditions=react-server scripts/storage-setup.ts",
+    "staff:reset-two-step": "tsx --conditions=react-server scripts/reset-two-step.ts",
     "db:reset": "prisma migrate reset --force && npm run db:seed",
     "docs:erd": "tsx scripts/generate-erd.ts",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build"
