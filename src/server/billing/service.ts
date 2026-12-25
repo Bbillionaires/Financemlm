@@ -46,7 +46,7 @@ export async function purchasablePlans() {
 }
 
 export const recurringTerms = (name: string, priceCents: bigint) =>
-  `I agree to pay ${formatCents(priceCents)} each month for the ${name} software plan until I cancel. I can cancel at any time from my billing page and keep access until the end of the paid month. This buys software only. It does not affect what I may earn.`;
+  `I agree to pay ${formatCents(priceCents)} each month for the ${name} software plan until I cancel. I can cancel at any time from my billing page and keep access until the end of the paid month. This buys software tools. It also sets a commission rate, as the member agreement explains. It does not promise that I will earn anything.`;
 
 async function planRef(adapter: BillingAdapter, plan: { id: string; name: string; priceCents: bigint }) {
   const where = { planVersionId_provider_environment: { planVersionId: plan.id, provider: adapter.provider, environment: adapter.environment } };
