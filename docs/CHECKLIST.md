@@ -39,7 +39,7 @@
 **6. Memberships**
 - [x] Demo checkout, plan changes, cancellation, refunds, failed payments, chargebacks
 - [~] Square: tested on staging with a Square sandbox account, December 2026: checkout page, payment, plan start, 20% rate, payment record and cancellation. Square's sandbox does not create the subscription after a hosted checkout, so that one step was done through its API. Renewals, failed charges, refunds, disputes and plan changes are tested only with stand-ins
-- [ ] Square: one real low-price purchase, canceled and refunded, before launch. Square staff recommend this because the sandbox cannot run the whole flow
+- [ ] Square: one real $1 subscription before launch, then canceled so it does not renew. The owner chose not to refund it, so refunds stay untested with Square itself. Needs a $1 test plan, production keys and the processor launch gate. Square staff recommend a real purchase because the sandbox cannot run the whole flow
 - [~] PayPal: written, tested only with stand-ins, never with a sandbox account
 - [ ] Find out why `finance.test.ts` was once reported as failed (25 December 2026) while all 151 tests passed. The message was not kept, and four reruns were clean
 
